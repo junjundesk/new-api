@@ -1,146 +1,96 @@
 # 代码地图 CODE_MAP.md — new-api
 
-> 由 codegraph 于 2026-09-04 生成。指标基于静态代码图谱：
-> 1865 文件、10265 函数、1455 类、363k 行（Go 后端 796 + TypeScript 前端 1057，其余为配置/脚本）。
-> 源码树内未维护独立的架构文档；本文是索引而非权威定义，改代码时应同步更新本文。
+> 核对日期：2026-11-29。已提交基线为 `1d8a2450c`；在此基础上的未提交功能单列在 §6。本文用来从接口或功能找到实现，路由、配置和计费行为以源码及其测试为准。
+>
+> 基线规模：根 Go 模块 **915** 个 `.go` 文件，独立 `relaykit/` 模块 **98** 个 `.go` 文件，`web/src/` 下 **1,356** 个 `.ts` / `.tsx` 文件。口径为 `git ls-tree -r --name-only 1d8a2450c`，含测试和已跟踪的生成源码，不含工作树新增文件。这是文件计数，不是运行时热点统计。
 
----
+## 1. 进程与路由入口
 
-## 1. 总览
+new-api 把多个上游 AI 提供方接到同一网关，控制台管理用户、渠道、用量和账单。两类流量共用 Go 进程，但入口和凭据不同：
 
-AI API 网关（Go + React），把 40+ 上游 AI 提供方统一成一个类 OpenAI 接口，附带用户管理、计费、限流、管理面板。依赖：Gin、GORM v2、Redis、SQLite/MySQL/PostgreSQL、JWT、WebAuthn、OAuth、Bun + React 19 + Base UI + Tailwind。
-
-```
-┌────────────┐    ┌──────────────────────────────────────────────┐
-│   Client   │───▶│  router/ (Gin 路由托管)                        │
-└────────────┘    │  ├── web-router   /api/status, 控制台页面        │
-                  │  ├── relay-router  /v1/*  → 中转集群            │
-                  │  ├── channel-router /api/channel/* 管理          │
-                  │  └── api-router    账单/令牌/密钥/系统设置        │
-                  └──────────┬───────────────────────────────────┘
-                             ▼
-                  middleware/ (认证·限流·审计·分发)
-                  ├── TokenAuth/Distribute ──▶ relay/ 中转链
-                  │                              ├── common_handler（预扣费/币值换算/用量统计）
-                  │                              ├── helper / constant / common
-                  │                              └── channel/*（40+ 提供方适配器）──▶ 上游
-                  ├── model/ Service 层逻辑（预扣费、token 换算、任务轮询）
-                  ├── model/ GORM 数据层（用户/令牌/日志/渠道/计费）
-                  └── pkg/  cachex · ionet · perf_metrics · billingexpr
+```text
+浏览器   → React 控制台 → /api 面板路由 → controller → service / model
+模型应用 → /v1、/v1beta 推理路由 → Key 鉴权与分发 → controller.Relay → relay 处理器 → 渠道适配器 → 上游
 ```
 
-分层惯例：`router → middleware → controller/service → model`；中转流量在 `middleware.Distribute` 之后直接进入 `relay/`。
+[main.go](main.go) 的 `InitResources` 初始化主库、选项、日志库和缓存；`main` 装配后台任务与 Gin，再调用 [router.SetRouter](router/main.go) 注册路由。
 
----
+| 要找的请求 | 路由注册 | 去向 |
+|---|---|---|
+| `/api/status`、`/api/user/*`、`/api/token/*`、`/api/option/*` 等 | [router/api-router.go](router/api-router.go) | 状态、面板账号、令牌、设置等 API；`/api/assistant` 也在此注册，聊天 SSE 单独挂载，不经过普通 `/api` 的 gzip 组。 |
+| `/api/channel/*`、`/api/authz/catalog` | [router/channel-router.go](router/channel-router.go)、[router/authz-router.go](router/authz-router.go) | 由 `SetApiRouter` 挂载。渠道管理区分读取、操作、敏感写入和 root 专属操作。 |
+| `/v1/chat/completions`、`/v1/responses`、`/v1/messages`、`/v1beta/models/*path`、`/v1/realtime` | [router/relay-router.go](router/relay-router.go) | 模型推理进入 `controller.Relay`；模型列表/详情进入 [controller/model.go](controller/model.go)，不走推理计费。Playground 的 `/pg/chat/completions` 使用面板用户鉴权。 |
+| `/v1/videos`、`/kling/v1/*`、`/suno/*`、`/mj/*` | [router/video-router.go](router/video-router.go)、[router/relay-router.go](router/relay-router.go) | 视频、音乐等异步任务提交/查询；Midjourney 有独立处理链。 |
+| `/dashboard/billing/*`、`/v1/dashboard/billing/*` | [router/dashboard.go](router/dashboard.go) | 兼容客户端的额度/用量 API，不是 React 看板页面。 |
+| 控制台页面和静态资源 | [router/web-router.go](router/web-router.go) | 服务 Go 内嵌的 `web/dist`。页面路由回退到 `index.html`，未匹配的 `/v1`、`/api`、`/assets` 前缀路径除外。非主节点可通过 `FRONTEND_BASE_URL` 转到外部前端。 |
 
-## 2. 后端模块（Go）
+接口清单另见 [docs/openapi/](docs/openapi/)；判断某条路由是否实际挂载、用了哪组中间件，读上表的注册文件。
 
-| 模块 | 文件 | 函数 | 职责 |
-|---|---|---|---|
-| `router/` | 10 | 14 | Gin 路由挂载（main.go、relay-router.go、web-router.go、channel-router.go、api-router.go） |
-| `middleware/` | 33 | 148 | TokenAuth、Distribute（渠道分发+预扣费）、限流、CORS、审计；热点 `getModelRequest`(65) |
-| `controller/` | 89 | 736 | HTTP 处理器，业务公式解耦在 service；复杂度热点 `ManageMultiKeys`(87)、`FetchUpstreamRatios`(85)、`testChannel`(84) |
-| `service/` | 90 | 788 | 业务逻辑：token 计数、文本/图像/视频计费、任务轮询（task_polling.go）、日志生成、内置 AI 助手（service/assistant/，用户/管理员双配置、直连或绑定渠道模型、OpenAI Responses/Chat、完整操作目录与 root 只读数据库工具、写操作确认、SSE）；热点 `EstimateRequestToken`(35)、`getImageToken`(44) |
-| `model/` | 77 | 894 | GORM 模型 + 数据访问（用户/令牌/日志/渠道/任务/订阅/选项）；热点 `updateOptionMap`(154)、`updatePricing`(63) |
-| `relay/` | 242 | 1607 | 中转过户链路：请求转换、流式转发、任务平台（Midjourney 等）；热点 `RelayMidjourneySubmit`(74)、`applyOperations`(84) |
-| 　└ `relay/channel/` | 192 | 1187 | 提供方适配器（见 §4） |
-| 　└ `relay/channel/task/` | — | — | 异步任务平台：ali/doubao/gemini/hailuo/jimeng/kling/sora/suno/vertex/vidu |
-| `relay/helper` `common` `constant` | — | — | 中转工具：请求校验、token 换算、格式类型常量 |
-| `relaykit/` | — | — | **独立 Go module**，relayconvert（OpenAI/Claude/Gemini/Responses 互转）、types、dto、reasonmap、reasoning；不得引入根 module（见 AGENTS.md 强制校验：`cd relaykit && GOWORK=off go build ./...`） |
-| `setting/` | 52 | 248 | 运行期配置：model/ratio/billing/system/operation/console/perf/assistant_setting；热点 `getHardcodedCompletionModelRatio`(60) |
-| `common/` | 58 | 343 | 共享工具：JSON 包装（Marshal/Unmarshal 统一走 `common.*`）、quota_math（配额换算防溢出）、限流 Lua、sys_log |
-| `constant/` | 13 | 1 | 渠道类型/API 类型/上下文键常量 |
-| `dto/` | 4 | 31(类) | 请求/响应 DTO |
-| `types/` | 3 | 28 | relay 格式类型、PriceData（计费倍率，AddOtherRatio 校验）、set.go |
-| `oauth/` | 9 | 84 | GitHub/Discord/OIDC 等 OAuth 提供方、访问策略求值 |
-| `pkg/billingexpr/` | 7 | 80 | 表达式计费引擎（见 `pkg/billingexpr/expr.md`） |
-| `pkg/cachex/` | 3 | 22 | 缓存封装（Get/DeleteByPrefix/DeleteMany） |
-| `pkg/ionet/` | 6 | 39 | 容器/极网络工具（io.net 客户端） |
-| `pkg/perf_metrics/` | 4 | 40 | 性能指标聚合（Redis + 查询） |
-| `i18n/` | 5 | 715 | go-i18n，en/zh 双语 |
-| `logger/` | 1 | 10 | 日志/配额日志（SetupLogger、LogQuota） |
-| `electron/` | 4(TS) | 13 | 桌面外壳（更新、错误分析） |
+## 2. 后端模块边界
 
----
-
-## 3. 请求生命周期（中转主链路）
-
-1. **路由**：`/v1/*` → `relay-router.go` 的 `SetRelayRouter`；`/api/*` 管理与控制台走 web/api 路由。
-2. **鉴权**：`middleware.TokenAuth` 解析 JWT / API Key，写入用户上下文。
-3. **分发**：`middleware.Distribute` 按模型+分组选渠道，发起**预扣费**，把请求交给 `relay/common_handler`。
-4. **转换**：`relay/helper` 校验请求（`max_tokens` 等 `maxTokensLimit` 上限）→ channel 适配器把 OpenAI 格式转成上游格式（relaykit/relayconvert 负责标准格式互转）。
-5. **转发**：适配器请求上游（HTTP/流式 SSE/WebSocket/任务提交），流式场景实时回读。
-6. **结算**：`relaykit`/`service` 做 token 换算与配额计算（`common.QuotaFromFloat/Round` 等防溢出助手）→ 写 consume/log 日志 → 预扣费与实扣差额退补（settle）。
-7. **落库**：用量日志、任务状态、渠道健康度由 `model` + 后台协程持久化。
-
-异步任务类（图/视频/音乐）走 `relay/channel/task/*`：提交 → 轮询（`service/task_polling.go`）→ 结算。
-
----
-
-## 4. 渠道适配器（relay/channel/）
-
-按渠道类型分组，均在 `channel.go` 注册 `GetAdaptor`：
-
-| 组 | 适配器 |
+| 模块 | 负责什么 |
 |---|---|
-| 标准 OpenAI | openai, openrouter, perplexity, moonshot, deepseek, lingyiwanwu, minimax, mistral, mokaai, siliconflow, zhipu, zhipu_4v, cohere, ai360, xai, codex, newapi, sub2api, submodel, jina, jimeng, xinference, xunfei |
-| Anthropic | claude |
-| Google | gemini, palm, vertex |
-| 云/平台 | aws (Bedrock), azure(Azure 库内), ali, baidu, baidu_v2, tencent, volcengine, cloudflare, ollama（本地）, dify, coze, replicate |
-| 任务类 | task/ali, task/doubao, task/gemini, task/hailuo, task/jimeng, task/kling, task/sora, task/suno, task/vertex, task/vidu |
+| [middleware/](middleware/) | 身份与权限、限流、请求体管理、渠道分发。面板 [auth.go](middleware/auth.go) 区分登录会话和个人访问令牌（PAT）；模型中转用 API Key，不要把两条鉴权链混用。 |
+| [controller/](controller/) | HTTP 输入与响应、面板操作，以及中转的校验、预扣和重试编排。 |
+| [service/](service/) | 渠道选择、用量估算、计费会话、任务轮询等业务逻辑；[authz/](service/authz/) 管理细粒度权限，[assistant/](service/assistant/) 编排内置助手。OAuth 提供方在 [oauth/](oauth/)，Passkey 服务在 [service/passkey/](service/passkey/)。 |
+| [model/](model/) | GORM 模型、事务、查询和缓存。连接与迁移入口是 [model/main.go](model/main.go)：主库支持 SQLite、MySQL、PostgreSQL；未单配日志库时 `LOG_DB` 复用 `DB`，可用 `LOG_SQL_DSN` 或 `LOG_SQLITE_PATH` 分离，ClickHouse 仅用于日志库。 |
+| [relay/](relay/) | 按请求格式执行中转。[relay/common/](relay/common/) 持有 `RelayInfo` 等请求状态，[relay/helper/](relay/helper/) 做请求校验、定价、模型映射和流处理，[relay/channel/](relay/channel/) 与上游通信。 |
+| [relaykit/](relaykit/README.md) | 独立 Go 模块：`dto` / `types` 建模，`relayconvert` 转换 OpenAI Chat、Responses、Claude、Gemini 的请求、响应与流事件，`reasonmap` 映射结束原因。不做鉴权、渠道选择、网络发送或扣费。根 [go.mod](go.mod) 引用本地模块，依赖不能反向。 |
+| [dto/](dto/)、[types/](types/)、[constant/](constant/) | 根模块的任务 DTO、`PriceData` 等宿主类型、渠道/API 类型与上下文键。找通用模型协议 DTO 应去 [relaykit/dto/](relaykit/dto/)，而不是根 `dto/`。 |
+| [setting/](setting/)、[model/option.go](model/option.go) | 运行期配置和持久化选项；按模型、倍率、表达式计费、运营、助手等领域组织。 |
+| [common/](common/)、[logger/](logger/)、[i18n/](i18n/) | JSON、配额换算、Redis、请求体等共享设施；请求日志与后端翻译。后端语言资源在 [i18n/locales/](i18n/locales/)（`en.yaml`、`zh-CN.yaml`）。 |
+| [pkg/](pkg/) | `billingexpr` 为表达式计费引擎，`cachex` 封装缓存，`ionet` 为 io.net 部署客户端，`perf_metrics` 聚合中转性能指标。 |
 
----
+## 3. 跟一笔中转请求
 
-## 5. 前端（web/src，React 19 + TS）
+以普通 API Key 的 `POST /v1/chat/completions` 为例。该路由在基线使用 `TokenAuth`；工作树为支持渠道外接改用 `ModelRelayAuth`（见 §6）。
 
-`web/AGENTS.md` 为前端权威规范；包管理用 bun。结构：
+1. **鉴权、限流、选首个渠道**：路由中间件校验 Key 后，[middleware.Distribute](middleware/distributor.go) 读取模型，应用 [Key 级映射](middleware/token_model_mapping.go)，按分组、分组链或亲和规则选择渠道并写入上下文。选择逻辑在 [service/channel_select.go](service/channel_select.go)。**分发不负责预扣费。**
+2. **校验、估价、预扣**：[controller.Relay](controller/relay.go) 调用 [GetAndValidateRequest](relay/helper/valid_request.go)，构建 `RelayInfo`，估算 token，通过 [ModelPriceHelper](relay/helper/price.go) 得到预扣额。需预扣的请求调用 [PreConsumeBilling](service/billing.go)，会话记录在 `RelayInfo.Billing`；免费请求可跳过预扣。
+3. **发送与重试**：`runRelayAttempt` 在发送前按实际选中的渠道/分组调整预留，再进入格式处理器。Chat 的 [TextHelper](relay/compatible_handler.go) 调用适配器转换或透传请求、发送上游并读取响应。失败时区分同渠道的模型候选、备用 API 地址、渠道重试和 [Key 级跨模型兜底](controller/relay_fallback.go)；已经产生输出的请求不应重发。流式首字与非流式耗时的分段采样见 [relay/common/stream_timing.go](relay/common/stream_timing.go)。
+4. **结算与日志**：文本路径的 [PostTextConsumeQuota](service/text_quota.go) 按实际 usage 算费，调用 `SettleBilling` 结算差额，再通过 [model/log.go](model/log.go) 写消费日志。最终失败时控制器退回已预扣额度；面向客户端的状态码/消息改写在 [service/error.go](service/error.go)，规则在 [setting/operation_setting/error_mapping.go](setting/operation_setting/error_mapping.go)。
 
-```
-web/src/
-├── features/      功能域（每个域内 self：api/、components/、hooks/、lib/、types/）
-│   ├── auth       登录/注册/OAuth/Passkey/OTP/找回密码
-│   ├── channels   渠道管理（列表/新建抽屉/测试）
-│   ├── keys / users / wallet / usage-logs / redemption-codes
-│   ├── models     模型定价（动态计费表达式预览）
-│   ├── dashboard  首页看板（图表）
-│   ├── playground / chat  在线体验聊天
-│   ├── assistant  内置 AI 助手（/assistant，聊天查询用量、管理 Key）
-│   ├── system-settings  系统设置（分域注册 section-registry，含 auth/billing/content/models/operations/security/site）
-│   ├── subscriptions / pricing  订阅与定价页
-│   └── home / about / errors / legal / rankings / setup / performance / system-info / profile
-├── components/   共享组件（ui/* 为 Base UI 封装，data-table/*、layout/*、ai-elements/*）
-├── lib/          API 客户端、格式化、权限、路由工具
-├── hooks/ stores/ contexts/  顶层状态
-└── i18n/         locales/{en,zh,zh-TW,fr,ru,ja,vi}.json（平铺 JSON，英文原文为 key）
-```
+**视频 / Suno 等异步任务不是这条同步链。** `controller.RelayTask` → [relay.RelayTaskSubmit](relay/relay_task.go) → 任务适配器估价、提交；提交成功后结算并保存 [model.Task](model/task.go) 及计费上下文。[系统任务注册](controller/system_task_handlers.go) 将轮询交给 [service/task_polling.go](service/task_polling.go)，终态补扣或退款见 [service/task_billing.go](service/task_billing.go)。`main.go` 注入轮询适配器工厂，避免 `service` 反向依赖 `relay` 主包。Midjourney 请求另看 [relay/mjproxy_handler.go](relay/mjproxy_handler.go)。
 
-复杂度热点：`DetailsDialog`（usage-logs, 144）、`ChannelMutateDrawer`（channels, 143）。
+## 4. 从渠道类型找到适配器
 
----
+| 查什么 | 从这里追 |
+|---|---|
+| 同步请求最终发给谁 | [constant/channel.go](constant/channel.go) 的渠道类型 → [ChannelType2APIType](common/api_type.go) → [GetAdaptor](relay/relay_adaptor.go) → [channel.Adaptor](relay/channel/adapter.go) 实现。目录名和实例不是一一对应：OpenRouter、Xinference 实际复用 `openai`。 |
+| 修改特定上游 | 在 [relay/channel/](relay/channel/) 找实现，如 `openai`、`claude`、`gemini`、`aws`（Bedrock）、`vertex`、`codex`、`advancedcustom`、`sub2api`、`newapi`。新增渠道时同时核对 [relay_info.go](relay/common/relay_info.go) 的 `streamSupportedChannels` 是否应支持 `StreamOptions`。 |
+| 异步平台 | 同一工厂文件的 `GetTaskAdaptor` 按任务平台/渠道类型返回 `channel.TaskAdaptor`。[relay/channel/task/](relay/channel/task/) 下有 ali、doubao、gemini、hailuo、jimeng、kling、sora、suno、vertex、vidu；`taskcommon` 是共享代码，不是上游平台。 |
 
-## 6. 热路径（被调用最频繁的函数）
+## 5. 控制台与跨层功能索引
 
-| 函数 | 文件 | 直接调用 | 传递调用 |
-|---|---|---|---|
-| `SysLog` | common/sys_log.go | 172 | 1364 |
-| `Equal` | model/task.go | 654 | 47 |
-| `Unmarshal` | relay/channel/volcengine/protocols.go | 317 | 853 |
-| `Unlock` | controller/user.go | 108 | 1347 |
-| `Close` | relaykit/types/file_source.go | 170 | 1149 |
-| `Marshal` | relay/channel/volcengine/protocols.go | 272 | 641 |
-| `Bytes` / `NewReader` / `Read` | common/body_storage.go | 40 / 120 / 13 | 1275 / 780 / 822 |
-| `SysError` | common/sys_log.go | 69 | 372 |
+[web/src/main.tsx](web/src/main.tsx) 装配 React 19、TanStack Router 和 Query。**从页面 URL 找实现**：先看 [web/src/routes/](web/src/routes/) 的文件路由（登录后布局在 `_authenticated/`），再跟到 [web/src/features/](web/src/features/) 的页面、`api.ts` 和组件。[routeTree.gen.ts](web/src/routeTree.gen.ts) 是生成物，不是路由编辑入口。
 
----
+| 要改的功能 | 后端定位 | 控制台 / 说明 |
+|---|---|---|
+| 登录、设备会话、用户管理 | [controller/user.go](controller/user.go)、[service/auth_session.go](service/auth_session.go)、[model/user_session.go](model/user_session.go) | [auth](web/src/features/auth/)、[profile](web/src/features/profile/)、[users](web/src/features/users/)；JWT、Refresh Cookie 和撤销语义见 [鉴权文档](docs/authentication.md)。 |
+| 渠道配置、导入导出、多地址选路 | [controller/channel_config.go](controller/channel_config.go) 处理配置导入导出；[service/base_url_router.go](service/base_url_router.go) 选址，[base_url_probe.go](service/base_url_probe.go) 探测。 | [channels](web/src/features/channels/)；完整渠道 JSON 导出含上游凭据，权限以渠道路由为准。 |
+| API Key、分组链与模型兜底 | [controller/token.go](controller/token.go) 管理 Key；[controller/user_channel_chain.go](controller/user_channel_chain.go)、[service/channel_chain_select.go](service/channel_chain_select.go)、[relay/helper/fallback.go](relay/helper/fallback.go) 处理路由规则。 | [keys](web/src/features/keys/)；[按模型分组链](docs/model-group-chains.md) 只在允许的组之间重试同一模型，不等于跨模型兜底。 |
+| 模型目录、价格和阶梯计费 | [controller/model_meta.go](controller/model_meta.go)、[controller/pricing.go](controller/pricing.go)；表达式由 [billing_setting](setting/billing_setting/) 保存，[service/tiered_settle.go](service/tiered_settle.go) 用快照结算。 | [models](web/src/features/models/) 管理目录，[pricing](web/src/features/pricing/) 展示价格，[阶梯价编辑器](web/src/features/system-settings/models/tiered-pricing-editor.tsx) 在系统设置中。改表达式前读 [expr.md](pkg/billingexpr/expr.md)。 |
+| 钱包、订阅、卡密与赠金 | [service/billing_session.go](service/billing_session.go) 处理资金来源与预留；[controller/redemption.go](controller/redemption.go)、[model/wallet_card_tier.go](model/wallet_card_tier.go) 处理分类兑换与档位。 | [wallet](web/src/features/wallet/)、[subscriptions](web/src/features/subscriptions/)、[redemption-codes](web/src/features/redemption-codes/)、[bonus](web/src/features/bonus/)；[卡网模式](docs/wallet-card-store.md) 的外部购卡页本身不入账。 |
+| 活动权益、邀请返利 | [service/activity.go](service/activity.go)、[middleware/activity-rate-limit.go](middleware/activity-rate-limit.go) 处理活动权益及 RPM/并发限制；[model/referral.go](model/referral.go)、[service/referral_settle_task.go](service/referral_settle_task.go) 处理返利。 | [activity](web/src/features/activity/) / [activity-codes](web/src/features/activity-codes/) 区分用户与管理端；邀请关系和返利在 [referral](web/src/features/referral/)。 |
+| 用量日志、旧日志迁移、收益日报 | [controller/log.go](controller/log.go) 查询用量；[service/log_migration.go](service/log_migration.go) 将主库旧日志分批迁到独立日志库；[model/revenue_report.go](model/revenue_report.go) 汇总消耗、退款和入账。 | [usage-logs](web/src/features/usage-logs/)、[日志迁移设置](web/src/features/system-settings/maintenance/log-database-migration.tsx)、[revenue](web/src/features/revenue/)；[日报成本倍率](docs/revenue-report.md) 用于估算收益，不改变用户账单。 |
+| 在线调试（Playground） | [controller/playground.go](controller/playground.go) 从面板会话构建临时令牌上下文，再调用 `Relay`，复用推理与计费链。 | [playground](web/src/features/playground/) 调用 `/pg/chat/completions`，与助手的 `/api/assistant/chat` 不同。 |
+| 内置 AI 助手 | [controller/assistant.go](controller/assistant.go) 提供 SSE 和确认接口；[service/assistant/](service/assistant/) 处理 Chat/Responses、操作目录、写操作确认和 root 只读数据库工具。 | [assistant](web/src/features/assistant/)；用户/管理员双配置、直连或绑定渠道、上下文与日用量限制见 [assistant_setting](setting/assistant_setting/)。 |
+| 看板、性能与系统运维 | [controller/usedata.go](controller/usedata.go) 查统计，[pkg/perf_metrics/](pkg/perf_metrics/) 聚合模型指标，[service/system_task.go](service/system_task.go) 调度后台作业。 | [dashboard](web/src/features/dashboard/)、[performance](web/src/features/performance/)、[system-info](web/src/features/system-info/)、[system-settings](web/src/features/system-settings/)。 |
 
-## 7. 已知架构关注点
+共享 UI 在 [web/src/components/](web/src/components/)（`ui`、`layout`、`data-table`），HTTP 客户端在 [web/src/lib/http-client.ts](web/src/lib/http-client.ts)，客户端状态在 [stores/](web/src/stores/) 和 [context/](web/src/context/)。[i18n/config.ts](web/src/i18n/config.ts) 实际加载英文 `en.json` 和简体中文 `zh.json` 两份资源。前端构建用 Bun + Rsbuild，测试用 Vitest，命令见 [web/package.json](web/package.json)；桌面壳是单独的 Electron 应用，入口在 [electron/main.js](electron/main.js)，打包见 [electron/README.md](electron/README.md)。
 
-- **循环依赖**：codegraph 检出 **39 处** circular dependency。改路由/模型/服务时优先保持依赖单向。
-- **计费安全**：配额计算必须走 `common/quota_math.go` 的 `QuotaFromFloat/Round/FromDecimal`（及 `*Checked`），禁止裸 `int(...)` 转换；乘法器必须 `AddOtherRatio` 校验；预扣费失败不得静默回绕（详见 AGENTS.md「Billing safety invariants」）。
-- **json 唯一入口**：业务代码禁用 `encoding/json` 的 Marshal/Unmarshal 调用，统一 `common/json.go`。
-- **DB 三端兼容**：SQLite / MySQL / PostgreSQL 同跑；行锁用 `model.lockForUpdate(tx)`；原始 SQL 按方言分支。
-- **relaykit 独立构建**：改 relaykit 影响面时 `cd relaykit && GOWORK=off go build ./...` 必须通过。
+## 6. 当前工作树新增（尚未进入上述基线）
 
----
+尚未跟踪的文件列为工作树路径，合并后再移入上面的功能索引。
 
-*Generate 自 `codegraph_generate_architecture_doc`（topN=15）。*
+| 功能 | 从入口追到实现 | 边界 |
+|---|---|---|
+| 渠道外接与来源隔离 | 管理页 `/channel-access` 在 `web/src/features/channel-access/`；`/api/channel/external-keys` 对应 `controller/external_channel_key.go`、`service/external_channel_key.go` 和 `model/external_channel_key.go`。模型请求从 [middleware/auth.go](middleware/auth.go) 的 `ModelRelayAuth` 进入 `middleware/external_channel.go` 校验绑定渠道。 | Key 只调用绑定渠道的模型，不跨渠道重试、不开放异步任务；按签发管理员账户计费。[用量日志](model/log.go) 以 `external_key_id` 区分来源，管理端可看 `/usage-logs/external`。说明：`docs/channel-external-access.md`；回归测试：`router/external_channel_key_test.go`。 |
+| 余额单位与模型单价展示拆分 | [general_setting.go](setting/operation_setting/general_setting.go) 分别配置两种单位；`model/model_price_currency.go` 迁移旧配置；[controller/misc.go](controller/misc.go) 通过状态接口下发，前端在 [currency.ts](web/src/lib/currency.ts) 分别格式化。 | 模型报价使用 USD、CNY 或自定义货币，不随余额切到 token 单位；这项设置不改变充值或实际扣费。迁移测试：`model/model_price_currency_test.go`。 |
+
+## 7. 修改时要守住的边界
+
+- **计费**：先限制请求中的 token 上限、图片数量、任务时长等乘数；额外倍率走 `PriceData.AddOtherRatio`。配额换算统一用 [common/quota_math.go](common/quota_math.go)，上限 `MaxQuota = 2^53 - 1`；结算发生饱和时在消费/任务日志的 `other.admin_info.quota_saturation` 留痕。不要只查实扣而漏掉预扣和退款。
+- **持久化与序列化**：主库 SQL 必须兼容三种方言；日志查询按日志库方言处理。标准行锁用 [model.lockForUpdate](model/locking.go)。根模块业务 JSON 编解码走 [common/json.go](common/json.go)。
+- **构建**：Go 工具链以根 [go.mod](go.mod) 和 [relaykit/go.mod](relaykit/go.mod) 为准。主程序内嵌前端，干净检出先在 `web/` 执行 `bun install`、`bun run build` 生成 `web/dist`。涉及 `relaykit` 或其公共 API 时须独立验证：`cd relaykit && GOWORK=off go build ./...`。
+- **维护地图**：路由、协议边界或功能归属变化时，从注册点重走相应链路；用 `git diff --name-status 1d8a2450c..HEAD` 和 `git status --short` 区分已提交与在途改动。完整开发约定见 [AGENTS.md](AGENTS.md) 和 [web/AGENTS.md](web/AGENTS.md)。
