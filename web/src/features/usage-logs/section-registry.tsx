@@ -28,6 +28,11 @@ const USAGE_LOGS_SECTIONS = [
     build: () => null, // Content is rendered directly in the page component
   },
   {
+    id: 'external',
+    titleKey: 'External access logs',
+    build: () => null,
+  },
+  {
     id: 'drawing',
     titleKey: 'Drawing Logs',
     build: () => null, // Content is rendered directly in the page component

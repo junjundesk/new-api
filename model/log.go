@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/types"
 
@@ -76,6 +77,7 @@ type Log struct {
 	// ChannelGroups are the channel's current groups, resolved on admin reads
 	// only; never stored with the log.
 	ChannelGroups     []string `json:"channel_groups,omitempty" gorm:"-"`
+	ExternalKeyID     int      `json:"external_key_id,omitempty" gorm:"not null;default:0;index"`
 	TokenId           int      `json:"token_id" gorm:"default:0;index"`
 	Group             string   `json:"group" gorm:"index"`
 	Ip                string   `json:"ip" gorm:"index;default:''"`
@@ -200,7 +202,7 @@ func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("")
 	}
-	err = applyUserVisibleLogFilter(LOG_DB.Model(&Log{}).Where("token_id = ?", tokenId)).Order(order).Limit(common.MaxRecentItems).Find(&logs).Error
+	err = applyUserVisibleLogFilter(LOG_DB.Model(&Log{}).Where("token_id = ? AND external_key_id = 0", tokenId)).Order(order).Limit(common.MaxRecentItems).Find(&logs).Error
 	formatUserLogs(logs, 0)
 	return logs, err
 }
@@ -386,6 +388,7 @@ func RecordErrorLog(c *gin.Context, params RecordErrorLogParams) {
 		Username:         username,
 		CreatedAt:        common.GetTimestamp(),
 		Type:             LogTypeError,
+		ExternalKeyID:    common.GetContextKeyInt(c, constant.ContextKeyExternalKeyID),
 		Content:          params.Content,
 		PromptTokens:     0,
 		CompletionTokens: 0,
@@ -411,6 +414,8 @@ func RecordErrorLog(c *gin.Context, params RecordErrorLogParams) {
 	err := createLog(log)
 	if err != nil {
 		logger.LogError(c, "failed to record log: "+err.Error())
+	} else if log.ExternalKeyID != 0 && !params.AdminOnly {
+		common.SetContextKey(c, constant.ContextKeyExternalErrorLogged, true)
 	}
 }
 
@@ -455,6 +460,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		Username:         username,
 		CreatedAt:        createdAt,
 		Type:             LogTypeConsume,
+		ExternalKeyID:    common.GetContextKeyInt(c, constant.ContextKeyExternalKeyID),
 		Content:          params.Content,
 		PromptTokens:     params.PromptTokens,
 		CompletionTokens: params.CompletionTokens,
@@ -591,8 +597,9 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 // usage   使用日志：消耗与异常（消费 / 错误 / 退款 / 未知）
 // account 用户日志：账户与操作（充值 / 管理 / 系统 / 登录）
 const (
-	LogGroupUsage   = "usage"
-	LogGroupAccount = "account"
+	LogGroupUsage    = "usage"
+	LogGroupAccount  = "account"
+	LogGroupExternal = "external"
 )
 
 var logGroupTypes = map[string][]int{
@@ -613,8 +620,20 @@ func applyLogGroupFilter(tx *gorm.DB, logType int, logGroup string) *gorm.DB {
 	return tx
 }
 
-func GetAllLogs(logType int, logGroup string, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, upstreamRequestId string) (logs []*Log, total int64, err error) {
-	tx := applyLogGroupFilter(LOG_DB, logType, logGroup)
+// Only the admin listing/stat endpoints can select the external scope. The
+// source is stamped at write time and survives key revocation or channel deletion.
+func applyLogSourceFilter(tx *gorm.DB, logGroup string, externalKeyID int) *gorm.DB {
+	if logGroup != LogGroupExternal {
+		return tx.Where("logs.external_key_id = 0")
+	}
+	if externalKeyID > 0 {
+		return tx.Where("logs.external_key_id = ?", externalKeyID)
+	}
+	return tx.Where("logs.external_key_id > 0")
+}
+
+func GetAllLogs(logType int, logGroup string, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, upstreamRequestId string, externalKeyID int) (logs []*Log, total int64, err error) {
+	tx := applyLogGroupFilter(applyLogSourceFilter(LOG_DB, logGroup, externalKeyID), logType, logGroup)
 
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", modelName); err != nil {
 		return nil, 0, err
@@ -719,7 +738,10 @@ func fillLogChannelInfo(logs []*Log) error {
 const logSearchCountLimit = 10000
 
 func GetUserLogs(userId int, logType int, logGroup string, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, startIdx int, num int, group string, requestId string, upstreamRequestId string, includeAdminInfo bool) (logs []*Log, total int64, err error) {
-	tx := applyLogGroupFilter(LOG_DB.Where("logs.user_id = ?", userId), logType, logGroup)
+	if logGroup == LogGroupExternal {
+		return []*Log{}, 0, nil
+	}
+	tx := applyLogGroupFilter(LOG_DB.Where("logs.user_id = ? AND logs.external_key_id = 0", userId), logType, logGroup)
 	if !includeAdminInfo {
 		tx = applyUserVisibleLogFilter(tx)
 	}
@@ -777,11 +799,11 @@ type Stat struct {
 	Tpm   int `json:"tpm"`
 }
 
-func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
-	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota")
+func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group, logGroup string, externalKeyID int) (stat Stat, err error) {
+	tx := applyLogSourceFilter(LOG_DB.Table("logs"), logGroup, externalKeyID).Select("COALESCE(sum(quota), 0) quota")
 
 	// 为rpm和tpm创建单独的查询
-	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
+	rpmTpmQuery := applyLogSourceFilter(LOG_DB.Table("logs"), logGroup, externalKeyID).Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
 
 	if tx, err = applyExplicitLogTextFilter(tx, "username", username); err != nil {
 		return stat, err

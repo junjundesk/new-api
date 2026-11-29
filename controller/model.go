@@ -220,6 +220,9 @@ type modelListGroups struct {
 }
 
 func getModelListGroups(c *gin.Context) (modelListGroups, error) {
+	if access, ok := common.GetContextKeyType[*service.ExternalChannelAccess](c, constant.ContextKeyExternalChannelAccess); ok {
+		return modelListGroups{ownerModels: access.Models, ownerModelsRestricted: true}, nil
+	}
 	tokenGroup := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
 	userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	if userGroup == "" && (tokenGroup == "" || tokenGroup == "auto") {
@@ -415,7 +418,14 @@ func EnabledListModels(c *gin.Context) {
 
 func RetrieveModel(c *gin.Context, modelType int) {
 	modelId := c.Param("model")
-	if aiModel, ok := openAIModelsMap[modelId]; ok {
+	aiModel, found := openAIModelsMap[modelId]
+	if access, ok := common.GetContextKeyType[*service.ExternalChannelAccess](c, constant.ContextKeyExternalChannelAccess); ok {
+		found = access.AllowsModel(modelId)
+		if found {
+			aiModel = buildOpenAIModel(modelId, nil)
+		}
+	}
+	if found {
 		switch modelType {
 		case constant.ChannelTypeAnthropic:
 			c.JSON(200, dto.AnthropicModel{

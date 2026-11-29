@@ -163,6 +163,7 @@ export function buildApiParams(config: {
   searchParams: Record<string, unknown>
   columnFilters?: Array<{ id: string; value: unknown }>
   isAdmin: boolean
+  isExternal?: boolean
 }): GetLogsParams {
   const { page, pageSize, searchParams, columnFilters = [], isAdmin } = config
 
@@ -187,7 +188,12 @@ export function buildApiParams(config: {
   const params: GetLogsParams = {
     p: page,
     page_size: pageSize,
-    log_group: 'usage',
+    log_group: config.isExternal && isAdmin ? 'external' : 'usage',
+    ...(config.isExternal &&
+    isAdmin &&
+    typeof searchParams.externalKeyId === 'number'
+      ? { external_key_id: searchParams.externalKeyId }
+      : {}),
     ...(searchParams.type ? { type: processType(searchParams.type) } : {}),
     ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
     ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
@@ -258,6 +264,7 @@ export async function fetchLogsByCategory(
       searchParams,
       columnFilters,
       isAdmin,
+      isExternal: config.isExternal,
     })
     return isAdmin ? await getAllLogs(params) : await getUserLogs(params)
   }

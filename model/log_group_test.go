@@ -71,7 +71,7 @@ func TestGetAllLogsFiltersByLogGroup(t *testing.T) {
 	userId := 930102
 	seedLogGroupRows(t, userId)
 
-	account, total, err := GetAllLogs(LogTypeUnknown, LogGroupAccount, 0, 0, "", "", "", 0, 20, 0, "", "", "")
+	account, total, err := GetAllLogs(LogTypeUnknown, LogGroupAccount, 0, 0, "", "", "", 0, 20, 0, "", "", "", 0)
 	require.NoError(t, err)
 	assert.Equal(t, int64(4), total)
 	require.Len(t, account, 4)

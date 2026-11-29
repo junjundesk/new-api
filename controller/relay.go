@@ -524,6 +524,9 @@ func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) b
 	if service.ShouldSkipRetryAfterChannelAffinityFailure(c) {
 		return false
 	}
+	if c != nil && common.GetContextKeyInt(c, constant.ContextKeyExternalKeyID) != 0 {
+		return false
+	}
 	if types.IsChannelError(openaiErr) {
 		return true
 	}

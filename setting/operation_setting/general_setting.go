@@ -14,12 +14,16 @@ type GeneralSetting struct {
 	DocsLink            string `json:"docs_link"`
 	PingIntervalEnabled bool   `json:"ping_interval_enabled"`
 	PingIntervalSeconds int    `json:"ping_interval_seconds"`
-	// 当前站点额度展示类型：USD / CNY / TOKENS
+	// 账户余额展示类型：USD / CNY / TOKENS / CUSTOM
 	QuotaDisplayType string `json:"quota_display_type"`
 	// 自定义货币符号，用于 CUSTOM 展示类型
 	CustomCurrencySymbol string `json:"custom_currency_symbol"`
 	// 自定义货币与美元汇率（1 USD = X Custom）
 	CustomCurrencyExchangeRate float64 `json:"custom_currency_exchange_rate"`
+	// 模型单价仅使用货币展示，与余额单位、充值及实际扣费无关。
+	ModelPriceDisplayType        string  `json:"model_price_display_type"`
+	ModelPriceCustomSymbol       string  `json:"model_price_custom_symbol"`
+	ModelPriceCustomExchangeRate float64 `json:"model_price_custom_exchange_rate"`
 }
 
 // 默认配置
@@ -30,6 +34,10 @@ var generalSetting = GeneralSetting{
 	QuotaDisplayType:           QuotaDisplayTypeUSD,
 	CustomCurrencySymbol:       "¤",
 	CustomCurrencyExchangeRate: 1.0,
+
+	ModelPriceDisplayType:        QuotaDisplayTypeUSD,
+	ModelPriceCustomSymbol:       "¤",
+	ModelPriceCustomExchangeRate: 1,
 }
 
 func init() {
@@ -54,6 +62,11 @@ func IsCNYDisplay() bool {
 // GetQuotaDisplayType 返回额度展示类型
 func GetQuotaDisplayType() string {
 	return generalSetting.QuotaDisplayType
+}
+
+// IsModelPriceCurrency reports whether a unit can be used to quote model prices.
+func IsModelPriceCurrency(unit string) bool {
+	return unit == QuotaDisplayTypeUSD || unit == QuotaDisplayTypeCNY || unit == QuotaDisplayTypeCustom
 }
 
 // GetCurrencySymbol 返回当前展示类型对应符号

@@ -559,6 +559,7 @@ CREATE TABLE IF NOT EXISTS logs (
 	is_stream UInt8 DEFAULT 0,
 	channel_id Int32 DEFAULT 0,
 	token_id Int32 DEFAULT 0,
+	external_key_id Int64 DEFAULT 0,
 	`+"`group`"+` String DEFAULT '',
 	ip String DEFAULT '',
 	request_id String DEFAULT '',
@@ -575,6 +576,9 @@ ORDER BY (created_at, request_id)%s`, clickHouseLogTTLClause(ttlDays))
 // CREATE TABLE IF NOT EXISTS 不会改动旧表结构，必须显式 ADD COLUMN。
 func migrateClickHouseLogColumns() error {
 	if err := LOG_DB.Exec("ALTER TABLE logs ADD COLUMN IF NOT EXISTS admin_only UInt8 DEFAULT 0").Error; err != nil {
+		return err
+	}
+	if err := LOG_DB.Exec("ALTER TABLE logs ADD COLUMN IF NOT EXISTS external_key_id Int64 DEFAULT 0").Error; err != nil {
 		return err
 	}
 	// 旧表的 quota 为 Int32，额度上限放宽到 2^53-1 后需要 Int64；只在仍为 Int32 时改一次。

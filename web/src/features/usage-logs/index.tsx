@@ -16,12 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { getRouteApi, useNavigate } from '@tanstack/react-router'
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import type { NavGroup } from '@/components/layout/types'
+import { buttonVariants } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CacheStatsDialog } from '@/features/system-settings/general/channel-affinity/cache-stats-dialog'
 import { useSidebarConfig } from '@/hooks/use-sidebar-config'
@@ -46,6 +47,9 @@ const TASK_LOG_SECTIONS = ['drawing', 'task'] as const
 const SECTION_META: Record<UsageLogsSectionId, { titleKey: string }> = {
   common: {
     titleKey: 'Common Logs',
+  },
+  external: {
+    titleKey: 'External access logs',
   },
   drawing: {
     titleKey: 'Drawing Logs',
@@ -117,10 +121,9 @@ function UsageLogsContent() {
     [setViewScope]
   )
 
-  const pageMeta =
-    activeCategory === 'common' ? SECTION_META.common : SECTION_META.task
-  const showTaskSwitcher =
-    activeCategory !== 'common' && visibleSections.length > 1
+  const isTask = activeCategory === 'drawing' || activeCategory === 'task'
+  const pageMeta = isTask ? SECTION_META.task : SECTION_META[activeCategory]
+  const showTaskSwitcher = isTask && visibleSections.length > 1
 
   return (
     <>
@@ -130,12 +133,29 @@ function UsageLogsContent() {
         </SectionPageLayout.Title>
         {canManageScope && (
           <SectionPageLayout.Actions>
-            <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
-              <TabsList>
-                <TabsTrigger value='all'>{t('All')}</TabsTrigger>
-                <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
-              </TabsList>
-            </Tabs>
+            {!isTask && (
+              <Link
+                className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                to='/usage-logs/$section'
+                params={{
+                  section:
+                    activeCategory === 'external' ? 'common' : 'external',
+                }}
+                search={{}}
+              >
+                {activeCategory === 'external'
+                  ? t('Common Logs')
+                  : t('External access logs')}
+              </Link>
+            )}
+            {activeCategory !== 'external' && (
+              <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
+                <TabsList>
+                  <TabsTrigger value='all'>{t('All')}</TabsTrigger>
+                  <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            )}
           </SectionPageLayout.Actions>
         )}
         <SectionPageLayout.Content>
@@ -152,7 +172,11 @@ function UsageLogsContent() {
               </Tabs>
             )}
             <div className='min-h-0 flex-1'>
-              <UsageLogsTable logCategory={activeCategory} />
+              <UsageLogsTable
+                logCategory={
+                  activeCategory === 'external' ? 'common' : activeCategory
+                }
+              />
             </div>
           </div>
         </SectionPageLayout.Content>
@@ -186,8 +210,9 @@ function UsageLogsContent() {
 }
 
 export function UsageLogs() {
+  const { section } = route.useParams()
   return (
-    <UsageLogsProvider>
+    <UsageLogsProvider isExternal={section === 'external'}>
       <UsageLogsContent />
     </UsageLogsProvider>
   )

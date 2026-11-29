@@ -117,6 +117,8 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/referral': { section: 'personal', module: 'referral' },
   '/profile': { section: 'personal', module: 'personal' },
   '/channels': { section: 'admin', module: 'channel' },
+  '/channel-access': { section: 'admin', module: 'channel' },
+  '/usage-logs/external': { section: 'admin', module: 'channel' },
   '/models': { section: 'admin', module: 'models' },
   '/models/metadata': { section: 'admin', module: 'models' },
   '/models/deployments': { section: 'admin', module: 'models' },

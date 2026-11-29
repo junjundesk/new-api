@@ -28,6 +28,11 @@ func registerChannelRoutes(apiRouter *gin.RouterGroup) {
 		controller.GetChannelKey,
 	)
 
+	external := channelRoute.Group("/external-keys")
+	external.GET("", middleware.RequirePermission(authz.ChannelRead), controller.GetExternalChannelKeys)
+	external.POST("", middleware.RequirePermission(authz.ChannelOperate), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.CreateExternalChannelKey)
+	external.DELETE("/:id", middleware.RequirePermission(authz.ChannelOperate), controller.RevokeExternalChannelKey)
+
 	// Full JSON exports disclose upstream credentials, just like /:id/key.
 	channelRoute.POST("/export", middleware.RootAuth(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.ExportChannelConfig)
 

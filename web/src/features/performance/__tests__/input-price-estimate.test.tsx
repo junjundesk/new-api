@@ -20,6 +20,10 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import type { PerfGroupPricing } from '@/features/performance-metrics/lib/pricing'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 import { InputPriceEstimate } from '../components/input-price-estimate'
 
@@ -54,6 +58,23 @@ vi.mock('react-i18next', () => ({
 
 afterEach(() => {
   cleanup()
+  language = 'en'
+  useSystemConfigStore.setState(useSystemConfigStore.getInitialState())
+  useSystemConfigStore.persist.clearStorage()
+})
+
+test('displays observed model input prices in the model currency, not the wallet currency', () => {
+  useSystemConfigStore.getState().setConfig({
+    currency: {
+      ...DEFAULT_CURRENCY_CONFIG,
+      quotaDisplayType: 'USD',
+      modelPriceDisplayType: 'CNY',
+      usdExchangeRate: 7,
+    },
+  })
+  render(<InputPriceEstimate pricing={PRICING} />)
+  expect(screen.getByText('¥1.75')).not.toBeNull()
+  expect(screen.getByText('¥0.287')).not.toBeNull()
 })
 
 describe('InputPriceEstimate i18n locale handling', () => {

@@ -18,7 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 /* eslint-disable react-refresh/only-export-components */
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { createContext, useCallback, useContext, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useState,
+  type ReactNode,
+} from 'react'
 
 import { useIsAdmin } from '@/hooks/use-admin'
 
@@ -29,6 +35,7 @@ const route = getRouteApi('/_authenticated/usage-logs/$section')
 export type LogsViewScope = 'all' | 'self'
 
 interface UsageLogsContextValue {
+  isExternal: boolean
   selectedUserId: number | null
   setSelectedUserId: (userId: number | null) => void
   userInfoDialogOpen: boolean
@@ -47,7 +54,13 @@ const UsageLogsContext = createContext<UsageLogsContextValue | undefined>(
   undefined
 )
 
-export function UsageLogsProvider({ children }: { children: ReactNode }) {
+export function UsageLogsProvider({
+  children,
+  isExternal = false,
+}: {
+  children: ReactNode
+  isExternal?: boolean
+}) {
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null)
   const [userInfoDialogOpen, setUserInfoDialogOpen] = useState(false)
   const [affinityTarget, setAffinityTarget] =
@@ -69,7 +82,8 @@ export function UsageLogsProvider({ children }: { children: ReactNode }) {
         setAffinityDialogOpen,
         sensitiveVisible,
         setSensitiveVisible,
-        viewScope,
+        isExternal,
+        viewScope: isExternal ? 'all' : viewScope,
         setViewScope,
       }}
     >
@@ -95,9 +109,10 @@ export function useUsageLogsContext() {
  */
 export function useLogsViewScope() {
   const canManageScope = useIsAdmin()
-  const { viewScope, setViewScope } = useUsageLogsContext()
+  const { isExternal, viewScope, setViewScope } = useUsageLogsContext()
 
   return {
+    isExternal,
     canManageScope,
     viewScope,
     setViewScope,
@@ -112,7 +127,7 @@ export function useLogsViewScope() {
  * an admin sitting in "Only Mine" is switched back to that scope first.
  */
 export function useViewUserLogs() {
-  const { setViewScope } = useUsageLogsContext()
+  const { isExternal, setViewScope } = useUsageLogsContext()
   const navigate = useNavigate()
   const searchParams = route.useSearch()
 
@@ -121,10 +136,10 @@ export function useViewUserLogs() {
       setViewScope('all')
       navigate({
         to: '/usage-logs/$section',
-        params: { section: 'common' },
+        params: { section: isExternal ? 'external' : 'common' },
         search: { ...searchParams, username, page: 1 },
       })
     },
-    [navigate, searchParams, setViewScope]
+    [isExternal, navigate, searchParams, setViewScope]
   )
 }

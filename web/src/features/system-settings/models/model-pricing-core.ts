@@ -20,7 +20,7 @@ import * as z from 'zod'
 
 import { combineBillingExpr } from '@/features/pricing/lib/billing-expr'
 
-import { formatPricingNumber } from './pricing-format'
+import { formatModelPricePreview, formatPricingNumber } from './pricing-format'
 
 export const createModelPricingSchema = (t: (key: string) => string) =>
   z.object({
@@ -235,7 +235,9 @@ export function buildPreviewRows(
       {
         key: 'price',
         label: 'ModelPrice',
-        value: values.price || t('Empty'),
+        value: values.price
+          ? formatModelPricePreview(values.price)
+          : t('Empty'),
       },
     ]
   }
@@ -244,14 +246,14 @@ export function buildPreviewRows(
     {
       key: 'inputPrice',
       label: t('Input price'),
-      value: promptPrice ? `$${promptPrice}` : t('Empty'),
+      value: promptPrice ? formatModelPricePreview(promptPrice) : t('Empty'),
     },
     {
       key: 'completion',
       label: t('Completion price'),
       value:
         laneEnabled.completion && lanePrices.completion
-          ? `$${lanePrices.completion}`
+          ? formatModelPricePreview(lanePrices.completion)
           : t('Empty'),
     },
     {
@@ -259,7 +261,7 @@ export function buildPreviewRows(
       label: t('Cache read price'),
       value:
         laneEnabled.cache && lanePrices.cache
-          ? `$${lanePrices.cache}`
+          ? formatModelPricePreview(lanePrices.cache)
           : t('Empty'),
     },
     {
@@ -267,7 +269,7 @@ export function buildPreviewRows(
       label: t('Cache write price'),
       value:
         laneEnabled.createCache && lanePrices.createCache
-          ? `$${lanePrices.createCache}`
+          ? formatModelPricePreview(lanePrices.createCache)
           : t('Empty'),
     },
     {
@@ -275,7 +277,7 @@ export function buildPreviewRows(
       label: t('Image input price'),
       value:
         laneEnabled.image && lanePrices.image
-          ? `$${lanePrices.image}`
+          ? formatModelPricePreview(lanePrices.image)
           : t('Empty'),
     },
     {
@@ -283,7 +285,7 @@ export function buildPreviewRows(
       label: t('Audio input price'),
       value:
         laneEnabled.audioInput && lanePrices.audioInput
-          ? `$${lanePrices.audioInput}`
+          ? formatModelPricePreview(lanePrices.audioInput)
           : t('Empty'),
     },
     {
@@ -291,7 +293,7 @@ export function buildPreviewRows(
       label: t('Audio output price'),
       value:
         laneEnabled.audioOutput && lanePrices.audioOutput
-          ? `$${lanePrices.audioOutput}`
+          ? formatModelPricePreview(lanePrices.audioOutput)
           : t('Empty'),
     },
   ]

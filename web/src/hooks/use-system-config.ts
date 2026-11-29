@@ -19,11 +19,14 @@ For commercial licensing, please contact support@quantumnous.com
 import { useEffect, useCallback } from 'react'
 
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
+import {
+  parseCurrencyDisplayType,
+  parseModelPriceCurrency,
+} from '@/lib/currency'
 import { applyFaviconToDom } from '@/lib/dom-utils'
 import {
   useSystemConfigStore,
   type CurrencyConfig,
-  type CurrencyDisplayType,
   type SystemConfig,
   DEFAULT_CURRENCY_CONFIG,
 } from '@/stores/system-config-store'
@@ -42,7 +45,10 @@ interface StatusApiResponse {
     demo_site_enabled?: boolean
     display_token_stat_enabled?: boolean
     display_in_currency?: boolean
-    quota_display_type?: CurrencyDisplayType
+    quota_display_type?: string
+    model_price_display_type?: string
+    model_price_custom_symbol?: string
+    model_price_custom_exchange_rate?: number
     quota_per_unit?: number
     usd_exchange_rate?: number
     custom_currency_symbol?: string
@@ -67,9 +73,7 @@ export function mapStatusDataToConfig(
 ): Partial<SystemConfig> {
   if (!data) return {}
 
-  const quotaDisplayType =
-    (data.quota_display_type as CurrencyDisplayType | undefined) ??
-    DEFAULT_CURRENCY_CONFIG.quotaDisplayType
+  const quotaDisplayType = parseCurrencyDisplayType(data.quota_display_type)
 
   const currency: CurrencyConfig = {
     displayInCurrency:
@@ -88,6 +92,17 @@ export function mapStatusDataToConfig(
       DEFAULT_CURRENCY_CONFIG.customCurrencySymbol,
     customCurrencyExchangeRate: toNumber(
       data.custom_currency_exchange_rate,
+      DEFAULT_CURRENCY_CONFIG.customCurrencyExchangeRate
+    ),
+    modelPriceDisplayType:
+      data.model_price_display_type == null
+        ? undefined
+        : parseModelPriceCurrency(data.model_price_display_type),
+    modelPriceCustomSymbol:
+      data.model_price_custom_symbol?.trim() ||
+      DEFAULT_CURRENCY_CONFIG.customCurrencySymbol,
+    modelPriceCustomExchangeRate: toNumber(
+      data.model_price_custom_exchange_rate,
       DEFAULT_CURRENCY_CONFIG.customCurrencyExchangeRate
     ),
   }

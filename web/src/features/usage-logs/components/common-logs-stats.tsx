@@ -34,12 +34,12 @@ const route = getRouteApi('/_authenticated/usage-logs/$section')
 
 export function CommonLogsStats(props: { pageCacheRate?: number | null }) {
   const { t } = useTranslation()
-  const { isAdminView: isAdmin } = useLogsViewScope()
+  const { isAdminView: isAdmin, isExternal } = useLogsViewScope()
   const searchParams = route.useSearch()
   const { sensitiveVisible } = useUsageLogsContext()
 
   const { data: stats, isLoading } = useQuery({
-    queryKey: ['usage-logs-stats', isAdmin, searchParams],
+    queryKey: ['usage-logs-stats', isAdmin, isExternal, searchParams],
     queryFn: async () => {
       const params = buildApiParams({
         page: 1,
@@ -47,6 +47,7 @@ export function CommonLogsStats(props: { pageCacheRate?: number | null }) {
         searchParams,
         columnFilters: [],
         isAdmin,
+        isExternal,
       })
 
       const result = isAdmin
@@ -57,7 +58,6 @@ export function CommonLogsStats(props: { pageCacheRate?: number | null }) {
         ? result.data || DEFAULT_LOG_STATS
         : DEFAULT_LOG_STATS
     },
-    placeholderData: (previousData) => previousData,
   })
 
   if (isLoading) {

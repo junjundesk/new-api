@@ -36,6 +36,10 @@ type Token struct {
 	FallbackEnabled    bool           `json:"fallback_enabled"`
 	FallbackModels     string         `json:"-" gorm:"type:text"`
 	DeletedAt          gorm.DeletedAt `gorm:"index"`
+
+	// ExternalChannelId is immutable. Zero denotes a personal key, including pre-migration rows.
+	ExternalChannelId     int  `json:"-" gorm:"<-:create;not null;default:0;index"`
+	ExternalAllowDisabled bool `json:"-" gorm:"<-:create"`
 }
 
 func (token *Token) GetModelMappings() ([]setting.TokenModelMapping, error) {
@@ -188,24 +192,28 @@ func (token *Token) GetIpLimits() []string {
 	return ipLimits
 }
 
+func personalTokens(tx *gorm.DB) *gorm.DB {
+	return tx.Where("external_channel_id = 0")
+}
+
 func GetAllUserTokens(userId int, startIdx int, num int) ([]*Token, error) {
 	var tokens []*Token
 	var err error
-	err = DB.Where("user_id = ?", userId).Order("id desc").Limit(num).Offset(startIdx).Find(&tokens).Error
+	err = personalTokens(DB).Where("user_id = ?", userId).Order("id desc").Limit(num).Offset(startIdx).Find(&tokens).Error
 	return tokens, err
 }
 
-// GetAllTokens lists tokens across all users for admin assistant tools.
+// GetAllTokens lists personal tokens across all users for admin assistant tools.
 func GetAllTokens(startIdx int, num int) ([]*Token, error) {
 	var tokens []*Token
-	err := DB.Order("id desc").Limit(num).Offset(startIdx).Find(&tokens).Error
+	err := personalTokens(DB).Order("id desc").Limit(num).Offset(startIdx).Find(&tokens).Error
 	return tokens, err
 }
 
 // CountAllTokens counts tokens across all users.
 func CountAllTokens() (int64, error) {
 	var count int64
-	err := DB.Model(&Token{}).Count(&count).Error
+	err := personalTokens(DB).Model(&Token{}).Count(&count).Error
 	return count, err
 }
 
@@ -282,7 +290,7 @@ func SearchUserTokens(userId int, keyword string, token string, offset int, limi
 		}
 	}
 
-	baseQuery := DB.Model(&Token{}).Where("user_id = ?", userId)
+	baseQuery := personalTokens(DB).Model(&Token{}).Where("user_id = ?", userId)
 
 	// 非空才加 LIKE 条件，空则跳过（不过滤该字段）
 	if keyword != "" {
@@ -322,7 +330,7 @@ func ValidateUserToken(key string) (token *Token, err error) {
 	}
 	token, err = GetTokenByKey(key, false)
 	if err == nil {
-		if token.Status == common.TokenStatusExhausted ||
+		if token.ExternalChannelId != 0 || token.Status == common.TokenStatusExhausted ||
 			token.Status == common.TokenStatusExpired ||
 			token.Status != common.TokenStatusEnabled {
 			return token, ErrTokenInvalid
@@ -362,7 +370,7 @@ func GetTokenByIds(id int, userId int) (*Token, error) {
 	}
 	token := Token{Id: id, UserId: userId}
 	var err error = nil
-	err = DB.First(&token, "id = ? and user_id = ?", id, userId).Error
+	err = personalTokens(DB).First(&token, "id = ? and user_id = ?", id, userId).Error
 	return &token, err
 }
 
@@ -494,7 +502,7 @@ func DeleteTokenById(id int, userId int) (err error) {
 		return errors.New("id 或 userId 为空！")
 	}
 	token := Token{Id: id, UserId: userId}
-	err = DB.Where(token).First(&token).Error
+	err = personalTokens(DB).Where(token).First(&token).Error
 	if err != nil {
 		return err
 	}
@@ -564,7 +572,7 @@ func decreaseTokenQuota(id int, quota int) (err error) {
 // CountUserTokens returns total number of tokens for the given user, used for pagination
 func CountUserTokens(userId int) (int64, error) {
 	var total int64
-	err := DB.Model(&Token{}).Where("user_id = ?", userId).Count(&total).Error
+	err := personalTokens(DB).Model(&Token{}).Where("user_id = ?", userId).Count(&total).Error
 	return total, err
 }
 
@@ -577,12 +585,12 @@ func BatchDeleteTokens(ids []int, userId int) (int, error) {
 	tx := DB.Begin()
 
 	var tokens []Token
-	if err := tx.Where("user_id = ? AND id IN (?)", userId, ids).Find(&tokens).Error; err != nil {
+	if err := personalTokens(tx).Where("user_id = ? AND id IN (?)", userId, ids).Find(&tokens).Error; err != nil {
 		tx.Rollback()
 		return 0, err
 	}
 
-	if err := tx.Where("user_id = ? AND id IN (?)", userId, ids).Delete(&Token{}).Error; err != nil {
+	if err := personalTokens(tx).Where("user_id = ? AND id IN (?)", userId, ids).Delete(&Token{}).Error; err != nil {
 		tx.Rollback()
 		return 0, err
 	}
@@ -604,7 +612,7 @@ func BatchDeleteTokens(ids []int, userId int) (int, error) {
 
 func GetTokenKeysByIds(ids []int, userId int) ([]Token, error) {
 	var tokens []Token
-	err := DB.Select("id", commonKeyCol).
+	err := personalTokens(DB).Select("id", commonKeyCol).
 		Where("user_id = ? AND id IN (?)", userId, ids).
 		Find(&tokens).Error
 	return tokens, err

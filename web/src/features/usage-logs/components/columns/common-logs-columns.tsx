@@ -45,7 +45,7 @@ import {
 } from '@/components/ui/tooltip'
 import { OriginalPrice } from '@/features/pricing/components/original-price'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
-import { formatBillingCurrencyFromUSD } from '@/lib/currency'
+import { formatModelPriceFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -170,9 +170,9 @@ function buildTypeDetailSegments(
 
   const priceOpts = { digitsLarge: 4, digitsSmall: 6, abbreviate: false }
   const formatPrice = (price: number) =>
-    `${formatBillingCurrencyFromUSD(price, priceOpts)}/M`
+    `${formatModelPriceFromUSD(price, priceOpts)}/M`
   const formatPriceCompact = (price: number) =>
-    formatBillingCurrencyFromUSD(price, priceOpts)
+    formatModelPriceFromUSD(price, priceOpts)
   const formatPriceList = (prices: string[], showUnit: boolean) => {
     const text = prices.join(' / ')
     return showUnit ? `${text}/M` : text
@@ -263,9 +263,9 @@ function buildTypeDetailSegments(
     const isPerCall = isPerCallBilling(modelPrice)
     if (isPerCall && modelPrice != null) {
       segments.push({
-        text: `${t('Per-call')} · ${formatBillingCurrencyFromUSD(applyRatio(modelPrice), priceOpts)}`,
+        text: `${t('Per-call')} · ${formatModelPriceFromUSD(applyRatio(modelPrice), priceOpts)}`,
         original: hasRatio
-          ? formatBillingCurrencyFromUSD(modelPrice, priceOpts)
+          ? formatModelPriceFromUSD(modelPrice, priceOpts)
           : undefined,
       })
     } else if (other.model_ratio != null) {

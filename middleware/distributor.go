@@ -60,7 +60,15 @@ func Distribute() func(c *gin.Context) {
 			abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgChannelChainSpecificChannelUnsupported))
 			return
 		}
-		if ok {
+		access, external := common.GetContextKeyType[*service.ExternalChannelAccess](c, constant.ContextKeyExternalChannelAccess)
+		if external {
+			if !shouldSelectChannel || !access.AllowsModel(modelRequest.Model) || !channelSupportsRequestPath(access.Channel, c.Request.URL.Path, modelRequest.Model) {
+				c.Set("original_model", modelRequest.Model)
+				abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorTokenModelForbidden, map[string]any{"Model": modelRequest.Model}))
+				return
+			}
+			channel = access.Channel
+		} else if ok {
 			id, err := strconv.Atoi(channelId.(string))
 			if err != nil {
 				abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidChannelId))
@@ -213,7 +221,7 @@ func Distribute() func(c *gin.Context) {
 			return
 		}
 		c.Next()
-		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest && !service.IsRequestModelChannelChain(c) {
+		if !external && channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest && !service.IsRequestModelChannelChain(c) {
 			service.RecordChannelAffinity(c, channel.Id)
 		}
 	}

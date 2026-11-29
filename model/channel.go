@@ -258,8 +258,6 @@ func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
 			}
 			if !common.MemoryCacheEnabled {
 				_ = channel.SaveChannelInfo()
-			} else {
-				// CacheUpdateChannel(channel)
 			}
 		}()
 		// Start from the saved polling index and look for the next enabled key
@@ -271,7 +269,15 @@ func (channel *Channel) GetNextEnabledKey() (string, int, *types.NewAPIError) {
 			idx := (start + i) % len(keys)
 			if getStatus(idx) == common.ChannelStatusEnabled {
 				// update polling index for next call (point to the next position)
-				channel.ChannelInfo.MultiKeyPollingIndex = (idx + 1) % len(keys)
+				next := (idx + 1) % len(keys)
+				if common.MemoryCacheEnabled {
+					// An explicitly bound channel can be a fresh DB copy. Advance the
+					// shared cursor as well, serialized with cache refresh and polling.
+					channelSyncLock.RLock()
+					defer channelSyncLock.RUnlock()
+					channelInfo.MultiKeyPollingIndex = next
+				}
+				channel.ChannelInfo.MultiKeyPollingIndex = next
 				return keys[idx], idx, nil
 			}
 		}

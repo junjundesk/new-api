@@ -38,7 +38,7 @@ For commercial licensing, please contact support@quantumnous.com
  * ## When to Use Each Function
  *
  * - `formatCurrencyFromUSD()`: Use for quota/balance display (stored as USD, converted for display)
- * - `formatBillingCurrencyFromUSD()`: Use for billing/pricing displays (never shows tokens)
+ * - `formatModelPriceFromUSD()`: Use for model unit prices in their own display currency
  * - `formatLocalCurrencyAmount()`: Use for payment amounts already in local currency
  * - `formatQuotaWithCurrency()`: Use for raw quota values (converts to USD first)
  *
@@ -67,15 +67,15 @@ For commercial licensing, please contact support@quantumnous.com
  * | Payment confirmation | Already local currency | `formatLocalCurrencyAmount()` | Already converted via priceRatio |
  * | Billing history Amount | USD (from DB) | `formatCurrencyFromUSD()` | Historical USD needs conversion |
  * | Billing history Payment | Local currency | `formatNumber()` | Just show number, no symbol |
- * | Model pricing | USD | `formatBillingCurrencyFromUSD()` | Never show as tokens |
+ * | Model pricing | USD | `formatModelPriceFromUSD()` | Independent of balance display |
  * | Raw quota from API | Tokens | `formatQuotaWithCurrency()` | Convert tokens → USD → display |
  *
  * ## Critical Rules
  *
  * 1. **Never double-convert**: If you multiply by exchangeRate, use formatLocalCurrencyAmount()
- * 2. **Database USD values**: Always use formatCurrencyFromUSD() for amounts stored as USD
+ * 2. **Account USD values**: Use formatCurrencyFromUSD() for balances and credits stored as USD
  * 3. **Payment amounts**: Always use formatLocalCurrencyAmount() for priceRatio-calculated values
- * 4. **Billing displays**: Use formatBillingCurrencyFromUSD() to avoid token display
+ * 4. **Model prices**: Use formatModelPriceFromUSD(); never use the balance unit
  * 5. **Effective exchange rate**: When quotaDisplayType is 'USD', use rate of 1 regardless of config
  */
 import {
@@ -83,6 +83,7 @@ import {
   DEFAULT_CURRENCY_CONFIG,
   type CurrencyConfig,
   type CurrencyDisplayType,
+  type ModelPriceCurrency,
 } from '@/stores/system-config-store'
 
 export interface CurrencyFormatOptions {
@@ -184,48 +185,59 @@ function getConfig(): CurrencyConfig {
   }
 }
 
-function getDisplayMeta(config: CurrencyConfig): DisplayMeta {
-  switch (config.quotaDisplayType) {
-    case 'CNY':
-      return {
-        kind: 'currency',
-        symbol: '¥',
-        currencyCode: 'CNY',
-        exchangeRate: config.usdExchangeRate,
-      }
-    case 'CUSTOM':
-      return {
-        kind: 'custom',
-        symbol: config.customCurrencySymbol,
-        exchangeRate: config.customCurrencyExchangeRate,
-      }
-    case 'TOKENS':
-      return {
-        kind: 'tokens',
-        quotaPerUnit: config.quotaPerUnit,
-      }
-    case 'USD':
-    default:
-      return {
-        kind: 'currency',
-        symbol: '$',
-        currencyCode: 'USD',
-        exchangeRate: 1,
-      }
+export function parseModelPriceCurrency(value: unknown): ModelPriceCurrency {
+  return value === 'CNY' || value === 'CUSTOM' ? value : 'USD'
+}
+
+function getMoneyDisplayMeta(
+  config: CurrencyConfig,
+  unit: ModelPriceCurrency,
+  customSymbol = config.customCurrencySymbol,
+  customRate = config.customCurrencyExchangeRate
+): Exclude<DisplayMeta, { kind: 'tokens' }> {
+  if (unit === 'CUSTOM') {
+    return {
+      kind: 'custom',
+      symbol:
+        customSymbol?.trim() || DEFAULT_CURRENCY_CONFIG.customCurrencySymbol,
+      exchangeRate:
+        Number.isFinite(customRate) && customRate > 0 ? customRate : 1,
+    }
+  }
+  const isCny = unit === 'CNY'
+  return {
+    kind: 'currency',
+    symbol: isCny ? '¥' : '$',
+    currencyCode: isCny ? 'CNY' : 'USD',
+    exchangeRate:
+      isCny &&
+      Number.isFinite(config.usdExchangeRate) &&
+      config.usdExchangeRate > 0
+        ? config.usdExchangeRate
+        : 1,
   }
 }
 
-function getBillingDisplayMeta(config: CurrencyConfig): DisplayMeta {
-  const meta = getDisplayMeta(config)
-  if (meta.kind === 'tokens') {
-    return {
-      kind: 'currency',
-      symbol: '$',
-      currencyCode: 'USD',
-      exchangeRate: 1,
-    }
+export function getModelPriceDisplayMeta(
+  config: CurrencyConfig = useSystemConfigStore.getState().config.currency ??
+    DEFAULT_CURRENCY_CONFIG
+) {
+  // Persisted browser configs and older status responses may still have only
+  // the balance fields. Legacy token mode has no corresponding monetary unit.
+  if (!config.modelPriceDisplayType) {
+    return getMoneyDisplayMeta(
+      config,
+      parseModelPriceCurrency(config.quotaDisplayType)
+    )
   }
-  return meta
+  return getMoneyDisplayMeta(
+    config,
+    config.modelPriceDisplayType,
+    config.modelPriceCustomSymbol ??
+      DEFAULT_CURRENCY_CONFIG.customCurrencySymbol,
+    config.modelPriceCustomExchangeRate ??
+      DEFAULT_CURRENCY_CONFIG.customCurrencyExchangeRate
+  )
 }
 
 function mergeOptions(
@@ -364,7 +376,10 @@ function formatCurrencyValue(
  */
 export function getCurrencyDisplay() {
   const config = getConfig()
-  const meta = getDisplayMeta(config)
+  const meta: DisplayMeta =
+    config.quotaDisplayType === 'TOKENS'
+      ? { kind: 'tokens', quotaPerUnit: config.quotaPerUnit }
+      : getMoneyDisplayMeta(config, config.quotaDisplayType)
   return { config, meta }
 }
 
@@ -439,50 +454,21 @@ export function formatCurrencyFromUSD(
 }
 
 /**
- * Format USD amounts for billing/payment contexts (never shows tokens).
- *
- * Similar to formatCurrencyFromUSD, but NEVER displays in token units.
- * Always shows real currency values (USD, CNY, etc.) even when the system
- * is configured to display quotas as tokens elsewhere.
- *
- * @param amountUSD - Amount in system USD units
- * @param options - Optional formatting configuration
- * @returns Formatted string with currency symbol (never tokens)
- *
- * @example
- * // With quotaDisplayType: 'TOKENS' - still shows currency
- * formatBillingCurrencyFromUSD(10) → "$10"  (not "5,000,000 tokens")
- *
- * @example
- * // With quotaDisplayType: 'CNY', usdExchangeRate: 7
- * formatBillingCurrencyFromUSD(10) → "¥70"
- *
- * @remarks
- * Use this function for:
- * - Model pricing displays
- * - API usage costs
- * - Billing/invoice amounts
- * - Any monetary value where tokens don't make sense
- *
- * DO NOT use for:
- * - User balance/quota → use formatCurrencyFromUSD()
- * - Payment amounts already in local currency → use formatLocalCurrencyAmount()
+ * Format a model unit price. The stored price is always USD; wallet and
+ * payment amounts must use their own formatters instead.
  */
-export function formatBillingCurrencyFromUSD(
+export function formatModelPriceFromUSD(
   amountUSD: number | null | undefined,
   options?: CurrencyFormatOptions
 ): string {
-  if (amountUSD == null || Number.isNaN(amountUSD)) return '-'
+  if (amountUSD == null || !Number.isFinite(amountUSD)) return '-'
 
-  const { config } = getCurrencyDisplay()
-  const meta = getBillingDisplayMeta(config)
-  const merged = mergeOptions(options)
-  const value =
-    meta.kind === 'currency' || meta.kind === 'custom'
-      ? amountUSD * meta.exchangeRate
-      : amountUSD
-
-  return formatCurrencyValue(value, merged, meta)
+  const meta = getModelPriceDisplayMeta()
+  return formatCurrencyValue(
+    amountUSD * meta.exchangeRate,
+    mergeOptions(options),
+    meta
+  )
 }
 
 /**
@@ -629,9 +615,12 @@ export function formatLocalCurrencyAmount(
 ): string {
   if (amount == null || Number.isNaN(amount)) return '-'
 
-  const { config } = getCurrencyDisplay()
-  const meta = getBillingDisplayMeta(config)
-  const merged = mergeOptions(options)
-
-  return formatCurrencyValue(amount, merged, meta)
+  const config = getConfig()
+  const unit =
+    config.quotaDisplayType === 'TOKENS' ? 'USD' : config.quotaDisplayType
+  return formatCurrencyValue(
+    amount,
+    mergeOptions(options),
+    getMoneyDisplayMeta(config, unit)
+  )
 }

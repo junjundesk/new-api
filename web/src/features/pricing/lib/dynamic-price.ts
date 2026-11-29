@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { formatBillingCurrencyFromUSD } from '@/lib/currency'
+import { formatModelPriceFromUSD } from '@/lib/currency'
 
 import { TOKEN_UNIT_DIVISORS } from '../constants'
 import type { BillingRatio, PricingModel, TokenUnit } from '../types'
@@ -104,7 +104,7 @@ export function formatDynamicUnitPrice(
       options.priceRate ?? 1,
       options.usdExchangeRate ?? 1
     )
-    return formatBillingCurrencyFromUSD(displayPrice, {
+    return formatModelPriceFromUSD(displayPrice, {
       digitsLarge: 4,
       digitsSmall: 6,
       abbreviate: false,

@@ -16,11 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { PerfGroupPricing } from '@/features/performance-metrics/lib/pricing'
 import { toIntlLocale } from '@/i18n/languages'
+import {
+  formatModelPriceFromUSD,
+  getModelPriceDisplayMeta,
+} from '@/lib/currency'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { EMPTY_VALUE, formatMultiplier } from '../lib/format'
 
@@ -34,16 +38,9 @@ export function InputPriceEstimate(props: InputPriceEstimateProps) {
   // zhCN is an interface code, not a BCP-47 tag: feeding it to Intl throws
   // RangeError, so it is canonicalized first.
   const language = toIntlLocale(i18n.resolvedLanguage ?? i18n.language)
-  const currency = useMemo(
-    () =>
-      new Intl.NumberFormat(language, {
-        style: 'currency',
-        currency: 'USD',
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 4,
-      }),
-    [language]
-  )
+  const currency = useSystemConfigStore((state) => state.config.currency)
+  const meta = getModelPriceDisplayMeta(currency)
+  const unit = meta.kind === 'currency' ? meta.currencyCode : meta.symbol
   const pricing = props.pricing
 
   if (pricing === null) {
@@ -57,7 +54,11 @@ export function InputPriceEstimate(props: InputPriceEstimateProps) {
   const money = (value: number | null) =>
     value === null || !Number.isFinite(value)
       ? EMPTY_VALUE
-      : currency.format(value)
+      : formatModelPriceFromUSD(value, {
+          digitsLarge: 4,
+          digitsSmall: 4,
+          locale: language,
+        })
   const rate =
     pricing.referenceCacheRate === null
       ? EMPTY_VALUE
@@ -103,7 +104,7 @@ export function InputPriceEstimate(props: InputPriceEstimateProps) {
       <div className='flex flex-wrap items-baseline justify-between gap-2'>
         <h3 className='text-sm font-semibold'>{t('Input price estimate')}</h3>
         <span className='text-muted-foreground text-xs'>
-          {t('USD per 1M input tokens')}
+          {t('{{currency}} per 1M input tokens', { currency: unit })}
         </span>
       </div>
       <dl className='grid grid-cols-2 gap-3 sm:grid-cols-3'>

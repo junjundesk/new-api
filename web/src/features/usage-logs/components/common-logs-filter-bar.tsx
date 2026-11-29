@@ -37,8 +37,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { getGroups as getModelGroupNames } from '@/features/users/api'
 import { getGroupModelNames } from '@/features/models/api'
+import { getGroups as getModelGroupNames } from '@/features/users/api'
 import { getUserGroups } from '@/lib/api'
 
 import { LOG_TYPE_ALL_VALUE, LOG_TYPE_FILTERS } from '../constants'
@@ -122,7 +122,8 @@ export function CommonLogsFilterBar<TData>(
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
-  const { isAdminView: isAdmin } = useLogsViewScope()
+  const { isAdminView: isAdmin, isExternal } = useLogsViewScope()
+  const section = isExternal ? 'external' : 'common'
   const { sensitiveVisible, setSensitiveVisible } = useUsageLogsContext()
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
   // 分组选项的来源是模型侧的分组表（分组定价 / 模型分组），不是用户的可用分组。
@@ -219,8 +220,9 @@ export function CommonLogsFilterBar<TData>(
     const filterParams = buildSearchParams(filters, 'common')
     navigate({
       to: '/usage-logs/$section',
-      params: { section: 'common' },
+      params: { section },
       search: {
+        externalKeyId: isExternal ? searchParams.externalKeyId : undefined,
         ...filterParams,
         type: [logType],
         page: 1,
@@ -228,7 +230,15 @@ export function CommonLogsFilterBar<TData>(
     })
     queryClient.invalidateQueries({ queryKey: ['logs'] })
     queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
-  }, [filters, logType, navigate, queryClient])
+  }, [
+    filters,
+    logType,
+    navigate,
+    queryClient,
+    section,
+    isExternal,
+    searchParams.externalKeyId,
+  ])
 
   const handleReset = useCallback(() => {
     const { start, end } = getDefaultTimeRange()
@@ -246,7 +256,7 @@ export function CommonLogsFilterBar<TData>(
 
     navigate({
       to: '/usage-logs/$section',
-      params: { section: 'common' },
+      params: { section },
       search: {
         page: 1,
         ...resetSearch,
@@ -254,7 +264,7 @@ export function CommonLogsFilterBar<TData>(
     })
     queryClient.invalidateQueries({ queryKey: ['logs'] })
     queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
-  }, [navigate, queryClient])
+  }, [navigate, queryClient, section])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -272,7 +282,11 @@ export function CommonLogsFilterBar<TData>(
 
   const hasTypeFilter = logType !== LOG_TYPE_ALL_VALUE
   const hasAdditionalFilters =
-    !!filters.model || !!filters.group || hasTypeFilter || hasExpandedFilters
+    !!filters.model ||
+    !!filters.group ||
+    hasTypeFilter ||
+    hasExpandedFilters ||
+    (isExternal && !!searchParams.externalKeyId)
 
   const expandedFilterCount = [
     filters.token,
@@ -297,6 +311,11 @@ export function CommonLogsFilterBar<TData>(
 
   const statsBar = (
     <div className='flex flex-wrap items-center gap-2'>
+      {isExternal && searchParams.externalKeyId && (
+        <span className='text-muted-foreground text-sm'>
+          {t('External key #{{id}}', { id: searchParams.externalKeyId })}
+        </span>
+      )}
       <CommonLogsStats pageCacheRate={props.pageCacheRate} />
     </div>
   )
@@ -358,9 +377,7 @@ export function CommonLogsFilterBar<TData>(
       <GroupFilterSelect
         value={filters.group}
         groups={isAdmin ? modelGroupNames?.data : userGroups?.data}
-        ratios={
-          isAdmin ? modelGroupNames?.ratios : userGroupRatios
-        }
+        ratios={isAdmin ? modelGroupNames?.ratios : userGroupRatios}
         onChange={(group) => handleChange('group', group)}
       />
     </LogsFilterField>

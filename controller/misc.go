@@ -95,6 +95,11 @@ func GetStatus(c *gin.Context) {
 		"password_register_enabled":     common.PasswordRegisterEnabled,
 		"default_use_auto_group":        setting.DefaultUseAutoGroup,
 
+		// 模型单价有独立的展示单位，不改变余额与支付方式。
+		"model_price_display_type":         operation_setting.GetGeneralSetting().ModelPriceDisplayType,
+		"model_price_custom_symbol":        operation_setting.GetGeneralSetting().ModelPriceCustomSymbol,
+		"model_price_custom_exchange_rate": operation_setting.GetGeneralSetting().ModelPriceCustomExchangeRate,
+
 		"usd_exchange_rate": operation_setting.USDExchangeRate,
 		"price":             operation_setting.Price,
 		"stripe_unit_price": setting.StripeUnitPrice,

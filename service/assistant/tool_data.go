@@ -209,7 +209,7 @@ func (e *DefaultToolExecutor) listUsageLogs(targetUserID int, rawArguments strin
 	var logs []*model.Log
 	var total int64
 	if targetUserID == 0 {
-		logs, total, err = model.GetAllLogs(model.LogTypeConsume, "", start, end, modelName, "", tokenName, offset, limit, 0, "", "", "")
+		logs, total, err = model.GetAllLogs(model.LogTypeConsume, "", start, end, modelName, "", tokenName, offset, limit, 0, "", "", "", 0)
 	} else {
 		logs, total, err = model.GetUserLogs(targetUserID, model.LogTypeConsume, "", start, end, modelName, tokenName, offset, limit, "", "", "", false)
 	}

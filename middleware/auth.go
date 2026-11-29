@@ -340,6 +340,10 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 			key = strings.TrimSpace(key[7:])
 		}
 		key = strings.TrimPrefix(key, "sk-")
+		if strings.HasPrefix(key, model.ExternalKeyPrefix) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"success": false, "message": common.TranslateMessage(c, i18n.MsgTokenInvalid)})
+			return
+		}
 		parts := strings.Split(key, "-")
 		key = parts[0]
 
@@ -363,7 +367,7 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 
 		// TokenAuthReadOnly must keep allowing other token states to query read-only
 		// data, such as token usage logs; only explicitly disabled tokens are denied.
-		if token.Status == common.TokenStatusDisabled {
+		if token.Status == common.TokenStatusDisabled || token.ExternalChannelId != 0 {
 			c.JSON(http.StatusUnauthorized, gin.H{
 				"success": false,
 				"message": common.TranslateMessage(c, i18n.MsgTokenStatusUnavailable),
@@ -398,7 +402,14 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 	}
 }
 
-func TokenAuth() func(c *gin.Context) {
+// TokenAuth is the personal-token boundary for task resources and account APIs.
+func TokenAuth() func(c *gin.Context) { return tokenAuth(false) }
+
+// ModelRelayAuth also accepts channel-bound external keys. Only stateless
+// model routes opt in: user-owned tasks, content and billing are not delegated.
+func ModelRelayAuth() func(c *gin.Context) { return tokenAuth(true) }
+
+func tokenAuth(allowExternal bool) func(c *gin.Context) {
 	return func(c *gin.Context) {
 		// 先检测是否为ws
 		if c.Request.Header.Get("Sec-WebSocket-Protocol") != "" {
@@ -437,7 +448,6 @@ func TokenAuth() func(c *gin.Context) {
 			}
 		}
 		key := c.Request.Header.Get("Authorization")
-		parts := make([]string, 0)
 		if strings.HasPrefix(key, "Bearer ") || strings.HasPrefix(key, "bearer ") {
 			key = strings.TrimSpace(key[7:])
 		}
@@ -446,15 +456,21 @@ func TokenAuth() func(c *gin.Context) {
 			if strings.HasPrefix(key, "Bearer ") || strings.HasPrefix(key, "bearer ") {
 				key = strings.TrimSpace(key[7:])
 			}
-			key = strings.TrimPrefix(key, "sk-")
-			parts = strings.Split(key, "-")
-			key = parts[0]
-		} else {
-			key = strings.TrimPrefix(key, "sk-")
-			parts = strings.Split(key, "-")
-			key = parts[0]
 		}
-		token, err := model.ValidateUserToken(key)
+		key = strings.TrimPrefix(key, "sk-")
+		parts := strings.Split(key, "-")
+		var token *model.Token
+		var err error
+		if strings.HasPrefix(key, model.ExternalKeyPrefix) {
+			// Never interpret a client-supplied suffix as a channel override.
+			if !allowExternal || len(parts) != 2 || parts[1] == "" {
+				abortWithOpenAiMessage(c, http.StatusUnauthorized, common.TranslateMessage(c, i18n.MsgTokenInvalid))
+				return
+			}
+			token, err = model.ValidateExternalChannelKey(parts[1])
+		} else {
+			token, err = model.ValidateUserToken(parts[0])
+		}
 		if token != nil {
 			id := c.GetInt("id")
 			if id == 0 {
@@ -503,6 +519,10 @@ func TokenAuth() func(c *gin.Context) {
 		}
 
 		userCache.WriteContext(c)
+		if token.ExternalChannelId > 0 {
+			externalChannelRelay(c, token, userCache)
+			return
+		}
 
 		userGroup := userCache.Group
 		tokenGroup := token.Group

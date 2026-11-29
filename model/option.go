@@ -1,9 +1,11 @@
 package model
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting"
@@ -190,7 +192,19 @@ func InitOptionMap() {
 
 func loadOptionsFromDatabase() {
 	options, _ := AllOption()
+	// If a canonical balance unit exists, do not apply a stale legacy toggle
+	// even transiently while refreshing live payment and quota settings.
+	hasBalanceUnit := false
 	for _, option := range options {
+		if option.Key == quotaDisplayTypeKey {
+			hasBalanceUnit = true
+			break
+		}
+	}
+	for _, option := range options {
+		if hasBalanceUnit && option.Key == "DisplayInCurrencyEnabled" {
+			continue
+		}
 		err := updateOptionMap(option.Key, option.Value)
 		if err != nil {
 			common.SysLog("failed to update option map: " + err.Error())
@@ -207,6 +221,24 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	switch key {
+	case quotaDisplayTypeKey:
+		if !operation_setting.IsModelPriceCurrency(value) && value != operation_setting.QuotaDisplayTypeTokens {
+			return errors.New("invalid account balance currency")
+		}
+	case modelPriceDisplayTypeKey:
+		if !operation_setting.IsModelPriceCurrency(value) {
+			return errors.New("model price currency must be USD, CNY or CUSTOM")
+		}
+	case modelPriceCustomSymbolKey:
+		if strings.TrimSpace(value) == "" || utf8.RuneCountInString(value) > 8 {
+			return errors.New("custom currency symbol must contain 1 to 8 characters")
+		}
+	case "USDExchangeRate", "general_setting.custom_currency_exchange_rate", modelPriceCustomRateKey:
+		if !validCurrencyExchangeRate(value) {
+			return errors.New("currency exchange rate must be finite and positive")
+		}
+	}
 	if key == operation_setting.CardStoreOptionKey {
 		_, err := operation_setting.ParseCardStoreConfig(value)
 		return err
@@ -224,6 +256,14 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
+	if key == "DisplayInCurrencyEnabled" {
+		// Old clients still write the toggle; persist its canonical unit too.
+		unit := operation_setting.QuotaDisplayTypeUSD
+		if value != "true" {
+			unit = operation_setting.QuotaDisplayTypeTokens
+		}
+		return UpdateOptionsBulk(map[string]string{key: value, quotaDisplayTypeKey: unit})
+	}
 	if key == operation_setting.CardStoreOptionKey {
 		return UpdateOptionsBulk(map[string]string{key: value}) // Report write errors before publishing the new mode.
 	}
@@ -235,12 +275,16 @@ func UpdateOption(key string, value string) error {
 		Key: key,
 	}
 	// https://gorm.io/docs/update.html#Save-All-Fields
-	DB.FirstOrCreate(&option, Option{Key: key})
+	if err := DB.FirstOrCreate(&option, Option{Key: key}).Error; err != nil {
+		return err
+	}
 	option.Value = value
 	// Save is a combination function.
 	// If save value does not contain primary key, it will execute Create,
 	// otherwise it will execute Update (with all fields).
-	DB.Save(&option)
+	if err := DB.Save(&option).Error; err != nil {
+		return err
+	}
 	// Update OptionMap
 	return updateOptionMap(key, value)
 }
@@ -293,6 +337,9 @@ func updateOptionMap(key string, value string) (err error) {
 	common.OptionMapRWMutex.Lock()
 	defer common.OptionMapRWMutex.Unlock()
 	common.OptionMap[key] = value
+	if key == quotaDisplayTypeKey {
+		common.OptionMap["DisplayInCurrencyEnabled"] = strconv.FormatBool(value != operation_setting.QuotaDisplayTypeTokens)
+	}
 
 	// 检查是否是模型配置 - 使用更规范的方式处理
 	if handleConfigUpdate(key, value) {
@@ -351,6 +398,7 @@ func updateOptionMap(key string, value string) (err error) {
 			if !boolValue {
 				newVal = "TOKENS"
 			}
+			common.OptionMap[quotaDisplayTypeKey] = newVal
 			if cfg := config.GlobalConfig.Get("general_setting"); cfg != nil {
 				_ = config.UpdateConfigFromMap(cfg, map[string]string{"quota_display_type": newVal})
 			}

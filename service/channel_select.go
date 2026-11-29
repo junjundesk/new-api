@@ -113,6 +113,15 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 	selectGroup := param.TokenGroup
 	userGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyUserGroup)
 
+	// The external credential is routing authority even after a candidate or
+	// base-URL retry clears its temporary pin. Never enter the shared pool.
+	if common.GetContextKeyInt(param.Ctx, constant.ContextKeyExternalKeyID) != 0 {
+		access, ok := common.GetContextKeyType[*ExternalChannelAccess](param.Ctx, constant.ContextKeyExternalChannelAccess)
+		if !ok || !access.AllowsModel(param.ModelName) {
+			return nil, selectGroup, errors.New("model is unavailable on the bound channel")
+		}
+		return access.Channel, selectGroup, nil
+	}
 	if param.PinnedChannel != nil {
 		if !IsRequestChannelChain(param.Ctx) {
 			return param.PinnedChannel, selectGroup, nil

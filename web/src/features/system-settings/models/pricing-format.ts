@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { formatModelPriceFromUSD } from '@/lib/currency'
+
 const DISPLAY_DECIMALS = 12
 const SNAP_DECIMALS = 8
 const SNAP_EPSILON = 1e-12
@@ -50,6 +52,15 @@ function snapFloatDrift(value: number): number {
   }
 
   return value
+}
+
+// Settings are edited in USD; read-only previews use the selected model
+// currency without sacrificing the precision of the editable price.
+export function formatModelPricePreview(value: string): string {
+  return formatModelPriceFromUSD(toNumberOrNull(value), {
+    digitsLarge: DISPLAY_DECIMALS,
+    digitsSmall: DISPLAY_DECIMALS,
+  })
 }
 
 export function formatPricingNumber(value: unknown): string {

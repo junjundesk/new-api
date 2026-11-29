@@ -180,6 +180,13 @@ export function useSidebarData(): SidebarData {
             icon: Radio,
           },
           {
+            title: t('External channel access'),
+            url: '/channel-access',
+            activeUrls: ['/usage-logs/external'],
+            icon: Share2,
+            requiredRole: ROLE.ADMIN,
+          },
+          {
             title: t('Models'),
             url: '/models/metadata',
             icon: Box,

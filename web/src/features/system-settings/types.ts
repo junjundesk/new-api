@@ -309,9 +309,11 @@ export type BillingSettings = {
   QuotaPerUnit: number
   USDExchangeRate: number
   'general_setting.quota_display_type': string
+  'general_setting.model_price_display_type': string
+  'general_setting.model_price_custom_symbol': string
+  'general_setting.model_price_custom_exchange_rate': number
   'general_setting.custom_currency_symbol': string
   'general_setting.custom_currency_exchange_rate': number
-  DisplayInCurrencyEnabled: boolean
   DisplayTokenStatEnabled: boolean
   ModelPrice: string
   ModelRatio: string

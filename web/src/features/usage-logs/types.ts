@@ -372,6 +372,7 @@ export interface GetLogsParams {
    * 账户与操作类日志由「用户日志」页传 'account'。
    */
   log_group?: string
+  external_key_id?: number
   username?: string
   token_name?: string
   model_name?: string
@@ -395,6 +396,8 @@ export interface GetLogsResponse {
 }
 
 export interface GetLogStatsParams {
+  log_group?: string
+  external_key_id?: number
   type?: number
   username?: string
   token_name?: string
@@ -447,6 +450,7 @@ export interface GetTaskLogsParams {
  * Configuration for fetching logs by category
  */
 export interface FetchLogsConfig {
+  isExternal?: boolean
   logCategory: LogCategory
   isAdmin: boolean
   page: number

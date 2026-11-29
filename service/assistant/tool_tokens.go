@@ -109,7 +109,7 @@ func (e *DefaultToolExecutor) setAPIKeyStatus(ctx context.Context, actorUserID i
 	} else {
 		token, err = model.GetTokenByIds(args.ID, actorUserID)
 	}
-	if err != nil {
+	if err != nil || token.ExternalChannelId != 0 {
 		return toolErrorf("API key not found")
 	}
 	nextStatus := common.TokenStatusDisabled

@@ -17,7 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { decodeCardStoreSettings } from '@/lib/card-store'
-import { parseCurrencyDisplayType } from '@/lib/currency'
+import {
+  parseCurrencyDisplayType,
+  parseModelPriceCurrency,
+} from '@/lib/currency'
 
 import { CheckinSettingsSection } from '../general/checkin-settings-section'
 import { EnterpriseSettingsSection } from '../general/enterprise-settings-section'
@@ -132,12 +135,18 @@ const BILLING_SECTIONS = [
         defaultValues={{
           QuotaPerUnit: settings.QuotaPerUnit,
           USDExchangeRate: settings.USDExchangeRate,
-          DisplayInCurrencyEnabled: settings.DisplayInCurrencyEnabled,
           DisplayTokenStatEnabled: settings.DisplayTokenStatEnabled,
           general_setting: {
             quota_display_type: parseCurrencyDisplayType(
               settings['general_setting.quota_display_type']
             ),
+            model_price_display_type: parseModelPriceCurrency(
+              settings['general_setting.model_price_display_type']
+            ),
+            model_price_custom_symbol:
+              settings['general_setting.model_price_custom_symbol'],
+            model_price_custom_exchange_rate:
+              settings['general_setting.model_price_custom_exchange_rate'],
             custom_currency_symbol:
               settings['general_setting.custom_currency_symbol'] ?? '¤',
             custom_currency_exchange_rate:

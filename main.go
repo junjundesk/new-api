@@ -323,6 +323,9 @@ func InitResources() error {
 
 	// Initialize options, should after model.InitDB()
 	if common.IsMasterNode {
+		if err := model.MigrateModelPriceCurrency(); err != nil {
+			return fmt.Errorf("initialize model price currency: %w", err)
+		}
 		if err := model.MigrateRetiredFrontendOptions(); err != nil {
 			common.SysError("failed to migrate retired frontend options: " + err.Error())
 		}
