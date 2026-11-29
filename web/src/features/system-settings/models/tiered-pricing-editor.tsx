@@ -75,7 +75,7 @@ import {
   createEmptyRuleGroup,
   createEmptyTimeCondition,
   getRequestRuleMatchOptions,
-  splitBillingExprAndRequestRules,
+  splitEditableBillingExpr,
   tryParseRequestRuleExpr,
   type ParamHeaderCondition,
   type RequestCondition,
@@ -1631,9 +1631,6 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
   onRequestRuleExprChange,
 }: TieredPricingEditorProps) {
   const { t } = useTranslation()
-  const [editorMode, setEditorMode] = useState<EditorMode>(() =>
-    currentExpr && !tryParseVisualConfig(currentExpr) ? 'raw' : 'visual'
-  )
   const [visualConfig, setVisualConfig] = useState<VisualConfig | null>(() => {
     const parsedConfig = tryParseVisualConfig(currentExpr)
     if (parsedConfig) return parsedConfig
@@ -1645,6 +1642,20 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
   const [requestRuleGroups, setRequestRuleGroups] = useState<
     RequestRuleGroup[]
   >(() => tryParseRequestRuleExpr(currentRequestRuleExpr) || [])
+  const [editorMode, setEditorMode] = useState<EditorMode>(() => {
+    // Only open the visual editor if it can reproduce the stored contract.
+    // Regenerating a version tag or an explicit zero-priced token lane away
+    // would change the expression just by opening or copying it.
+    if (
+      currentExpr &&
+      (!visualConfig ||
+        generateExprFromVisualConfig(visualConfig) !== currentExpr ||
+        buildRequestRuleExpr(requestRuleGroups) !== currentRequestRuleExpr)
+    ) {
+      return 'raw'
+    }
+    return 'visual'
+  })
   const canUseVisualRules = useMemo(() => {
     if (!currentRequestRuleExpr) return true
     return tryParseRequestRuleExpr(currentRequestRuleExpr) !== null
@@ -1654,7 +1665,7 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
     if (editorMode === 'visual') {
       return generateExprFromVisualConfig(visualConfig)
     }
-    const { billingExpr } = splitBillingExprAndRequestRules(rawExpr)
+    const { billingExpr } = splitEditableBillingExpr(rawExpr)
     return billingExpr
   }, [editorMode, visualConfig, rawExpr])
 
@@ -1684,8 +1695,7 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
   const handleRawChange = useCallback(
     (value: string) => {
       setRawExpr(value)
-      const { requestRuleExpr: ruleStr } =
-        splitBillingExprAndRequestRules(value)
+      const { requestRuleExpr: ruleStr } = splitEditableBillingExpr(value)
       onRequestRuleExprChange(ruleStr)
     },
     [onRequestRuleExprChange]
@@ -1695,7 +1705,7 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
     (next: EditorMode) => {
       if (next === 'visual') {
         const { billingExpr, requestRuleExpr: ruleStr } =
-          splitBillingExprAndRequestRules(rawExpr)
+          splitEditableBillingExpr(rawExpr)
         const parsed = tryParseVisualConfig(billingExpr)
         if (parsed) {
           setVisualConfig(parsed)

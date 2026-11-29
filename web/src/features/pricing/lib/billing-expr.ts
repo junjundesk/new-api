@@ -575,6 +575,20 @@ export function combineBillingExpr(
   return `(${base}) * ${rules}`
 }
 
+// Only separate request rules for editing when saving them reproduces the
+// original expression. Hand-written expressions (including version prefixes)
+// need not use the editor's canonical parentheses or factor order.
+export function splitEditableBillingExpr(expr: string) {
+  const parts = splitBillingExprAndRequestRules(expr)
+  if (
+    parts.requestRuleExpr &&
+    combineBillingExpr(parts.billingExpr, parts.requestRuleExpr) !== expr.trim()
+  ) {
+    return { billingExpr: expr.trim(), requestRuleExpr: '' }
+  }
+  return parts
+}
+
 // ---------------------------------------------------------------------------
 // Editor: empty constructors
 // ---------------------------------------------------------------------------

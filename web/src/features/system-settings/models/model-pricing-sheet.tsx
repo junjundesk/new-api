@@ -63,6 +63,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 
+import { ModelPricingCopyFrom } from './model-pricing-copy-from'
 import {
   EMPTY_LANE_ENABLED,
   EMPTY_LANE_PRICES,
@@ -80,6 +81,7 @@ import {
   type PricingMode,
 } from './model-pricing-core'
 import { PriceInput, PriceLane } from './model-pricing-inputs'
+import type { ModelPricingCopyCatalog } from './model-pricing-snapshots'
 import { formatPricingNumber } from './pricing-format'
 import { TieredPricingEditor } from './tiered-pricing-editor'
 
@@ -89,6 +91,8 @@ type ModelPricingSheetProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   editData?: ModelRatioData | null
+  copyCatalog: ModelPricingCopyCatalog
+  onCopyPricing: (draft: ModelRatioData) => void
   onSave?: () => void | Promise<void>
   isSaving?: boolean
 }
@@ -108,7 +112,15 @@ export const ModelPricingSheet = forwardRef<
   ModelPricingEditorPanelHandle,
   ModelPricingSheetProps
 >(function ModelPricingSheet(
-  { open, onOpenChange, editData, onSave, isSaving },
+  {
+    open,
+    onOpenChange,
+    editData,
+    copyCatalog,
+    onCopyPricing,
+    onSave,
+    isSaving,
+  },
   ref
 ) {
   const { t } = useTranslation()
@@ -128,6 +140,8 @@ export const ModelPricingSheet = forwardRef<
         <ModelPricingEditorPanel
           ref={ref}
           editData={editData}
+          copyCatalog={copyCatalog}
+          onCopyPricing={onCopyPricing}
           onSave={onSave}
           isSaving={isSaving}
           className='h-full rounded-none border-0'
@@ -141,7 +155,7 @@ export const ModelPricingEditorPanel = forwardRef<
   ModelPricingEditorPanelHandle,
   ModelPricingEditorPanelProps
 >(function ModelPricingEditorPanel(
-  { editData, className, onSave, isSaving },
+  { editData, copyCatalog, onCopyPricing, className, onSave, isSaving },
   ref
 ) {
   const { t } = useTranslation()
@@ -341,6 +355,7 @@ export const ModelPricingEditorPanel = forwardRef<
   }
 
   const watchedValues = form.watch()
+  const targetName = editData?.name ?? watchedValues.name.trim()
   const previewRows = useMemo(
     () =>
       buildPreviewRows(
@@ -368,6 +383,7 @@ export const ModelPricingEditorPanel = forwardRef<
   const warnings = useMemo(() => {
     const nextWarnings: string[] = []
     const hasConflict =
+      pricingMode !== 'tiered_expr' &&
       !!editData?.price &&
       [
         editData.ratio,
@@ -484,13 +500,28 @@ export const ModelPricingEditorPanel = forwardRef<
         className
       )}
     >
-      <div className='border-b p-4'>
+      <div className='border-b p-4 pr-12 md:pr-4'>
         <div className='flex flex-wrap items-start justify-between gap-3'>
           <div className='min-w-0'>
             <h3 className='truncate text-base font-medium'>
               {isEditMode ? t('Edit model pricing') : t('Add model pricing')}
             </h3>
           </div>
+          <ModelPricingCopyFrom
+            key={targetName}
+            targetName={targetName}
+            catalog={copyCatalog}
+            hasPricingDraft={
+              pricingMode !== 'per-token' ||
+              hasValue(watchedValues.price) ||
+              hasValue(promptPrice) ||
+              hasValue(billingExpr) ||
+              hasValue(requestRuleExpr) ||
+              Object.values(laneEnabled).some(Boolean)
+            }
+            disabled={isSaving || !targetName}
+            onCopy={onCopyPricing}
+          />
         </div>
       </div>
 

@@ -51,7 +51,6 @@ import { combineBillingExpr } from '@/features/pricing/lib/billing-expr'
 import { useMediaQuery } from '@/hooks'
 
 import { safeJsonParse } from '../utils/json-parser'
-import type { PricingMode } from './model-pricing-core'
 import {
   ModelPricingEditorPanel,
   type ModelPricingEditorPanelHandle,
@@ -62,6 +61,7 @@ import {
   buildModelSnapshots,
   getSnapshotSignature,
   isBasePricingUnset,
+  type ModelPricingSnapshot,
   type ModelRow,
 } from './model-pricing-snapshots'
 import { buildModelRatioColumns } from './model-ratio-table-columns'
@@ -188,19 +188,35 @@ const ModelRatioVisualEditorComponent = forwardRef<
     localStorage.setItem(STORAGE_KEY, JSON.stringify(columnVisibility))
   }, [columnVisibility])
 
-  const models = useMemo(() => {
-    const savedRows = buildModelSnapshots({
-      modelPrice: savedModelPrice,
-      modelRatio: savedModelRatio,
-      cacheRatio: savedCacheRatio,
-      createCacheRatio: savedCreateCacheRatio,
-      completionRatio: savedCompletionRatio,
-      imageRatio: savedImageRatio,
-      audioRatio: savedAudioRatio,
-      audioCompletionRatio: savedAudioCompletionRatio,
-      billingMode: savedBillingMode,
-      billingExpr: savedBillingExpr,
-    })
+  const savedSnapshots = useMemo(
+    () =>
+      buildModelSnapshots({
+        modelPrice: savedModelPrice,
+        modelRatio: savedModelRatio,
+        cacheRatio: savedCacheRatio,
+        createCacheRatio: savedCreateCacheRatio,
+        completionRatio: savedCompletionRatio,
+        imageRatio: savedImageRatio,
+        audioRatio: savedAudioRatio,
+        audioCompletionRatio: savedAudioCompletionRatio,
+        billingMode: savedBillingMode,
+        billingExpr: savedBillingExpr,
+      }),
+    [
+      savedModelPrice,
+      savedModelRatio,
+      savedCacheRatio,
+      savedCreateCacheRatio,
+      savedCompletionRatio,
+      savedImageRatio,
+      savedAudioRatio,
+      savedAudioCompletionRatio,
+      savedBillingMode,
+      savedBillingExpr,
+    ]
+  )
+
+  const { models, copyCatalog } = useMemo(() => {
     const draftRows = buildModelSnapshots({
       modelPrice,
       modelRatio,
@@ -214,18 +230,22 @@ const ModelRatioVisualEditorComponent = forwardRef<
       billingExpr,
     })
 
-    const savedByName = new Map(savedRows.map((row) => [row.name, row]))
+    const savedByName = new Map(savedSnapshots.map((row) => [row.name, row]))
     const draftByName = new Map(draftRows.map((row) => [row.name, row]))
+    const configuredNames = new Set([
+      ...savedByName.keys(),
+      ...draftByName.keys(),
+    ])
     const modelNames =
       filterMode === 'unset'
         ? new Set(candidateModelNames ?? [])
-        : new Set([...savedByName.keys(), ...draftByName.keys()])
+        : configuredNames
 
-    return [...modelNames]
+    const models = [...modelNames]
       .map((name) => {
         const saved = savedByName.get(name)
         const draft = draftByName.get(name)
-        const displayed = saved ??
+        const displayed: ModelPricingSnapshot = saved ??
           draft ?? { name, billingMode: 'per-token', hasConflict: false }
         const savedSignature = getSnapshotSignature(saved)
         const draftSignature = getSnapshotSignature(draft)
@@ -242,19 +262,15 @@ const ModelRatioVisualEditorComponent = forwardRef<
       .filter((row) => !row.isDraftDeleted)
       .filter((row) => filterMode !== 'unset' || isBasePricingUnset(row.saved))
       .sort((a, b) => a.name.localeCompare(b.name))
+
+    const sources = savedSnapshots
+      .filter((row) => !isBasePricingUnset(row))
+      .sort((a, b) => a.name.localeCompare(b.name))
+    return { models, copyCatalog: { sources, configuredNames } }
   }, [
     candidateModelNames,
     filterMode,
-    savedModelPrice,
-    savedModelRatio,
-    savedCacheRatio,
-    savedCreateCacheRatio,
-    savedCompletionRatio,
-    savedImageRatio,
-    savedAudioRatio,
-    savedAudioCompletionRatio,
-    savedBillingMode,
-    savedBillingExpr,
+    savedSnapshots,
     modelPrice,
     modelRatio,
     cacheRatio,
@@ -290,27 +306,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
 
   const handleEdit = useCallback(
     (model: ModelRow) => {
-      const editableModel = model.draft ?? model.saved ?? model
-      let editBillingMode: PricingMode = 'per-token'
-      if (editableModel.billingMode === 'tiered_expr') {
-        editBillingMode = 'tiered_expr'
-      } else if (editableModel.price && editableModel.price !== '') {
-        editBillingMode = 'per-request'
-      }
-      setEditData({
-        name: editableModel.name,
-        price: editableModel.price,
-        ratio: editableModel.ratio,
-        cacheRatio: editableModel.cacheRatio,
-        createCacheRatio: editableModel.createCacheRatio,
-        completionRatio: editableModel.completionRatio,
-        imageRatio: editableModel.imageRatio,
-        audioRatio: editableModel.audioRatio,
-        audioCompletionRatio: editableModel.audioCompletionRatio,
-        billingMode: editBillingMode,
-        billingExpr: editableModel.billingExpr,
-        requestRuleExpr: editableModel.requestRuleExpr,
-      })
+      setEditData(model.draft ?? model.saved ?? { name: model.name })
       setEditorOpen(true)
       if (isMobile) setSheetOpen(true)
     },
@@ -564,7 +560,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
           setIfPresent(imageMap, name, data.imageRatio)
           setIfPresent(audioMap, name, data.audioRatio)
           setIfPresent(audioCompletionMap, name, data.audioCompletionRatio)
-        } else if (data.price && data.price !== '') {
+        } else if (data.billingMode === 'per-request') {
           setIfPresent(priceMap, name, data.price)
         } else {
           setIfPresent(ratioMap, name, data.ratio)
@@ -774,10 +770,12 @@ const ModelRatioVisualEditorComponent = forwardRef<
         </div>
 
         <div className='hidden min-h-0 min-w-0 md:block'>
-          {editorOpen ? (
+          {!isMobile && editorOpen ? (
             <ModelPricingEditorPanel
               ref={editorPanelRef}
               editData={editData}
+              copyCatalog={copyCatalog}
+              onCopyPricing={setEditData}
               onSave={onSave}
               isSaving={isSaving}
               className='h-full min-h-0'
@@ -818,6 +816,8 @@ const ModelRatioVisualEditorComponent = forwardRef<
           open={sheetOpen}
           onOpenChange={setSheetOpen}
           editData={editData}
+          copyCatalog={copyCatalog}
+          onCopyPricing={setEditData}
           onSave={onSave}
           isSaving={isSaving}
         />

@@ -16,9 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { splitBillingExprAndRequestRules } from '@/features/pricing/lib/billing-expr'
+import { splitEditableBillingExpr } from '@/features/pricing/lib/billing-expr'
 
 import { safeJsonParse } from '../utils/json-parser'
+import type { ModelRatioData } from './model-pricing-core'
 import { formatModelPricePreview, formatPricingNumber } from './pricing-format'
 
 export type ModelPricingSnapshotInput = {
@@ -34,20 +35,13 @@ export type ModelPricingSnapshotInput = {
   billingExpr: string
 }
 
-export type ModelPricingSnapshot = {
-  name: string
-  price?: string
-  ratio?: string
-  cacheRatio?: string
-  createCacheRatio?: string
-  completionRatio?: string
-  imageRatio?: string
-  audioRatio?: string
-  audioCompletionRatio?: string
-  billingMode?: string
-  billingExpr?: string
-  requestRuleExpr?: string
+export type ModelPricingSnapshot = ModelRatioData & {
   hasConflict: boolean
+}
+
+export type ModelPricingCopyCatalog = {
+  sources: ModelPricingSnapshot[]
+  configuredNames: ReadonlySet<string>
 }
 
 export type ModelRow = ModelPricingSnapshot & {
@@ -61,16 +55,21 @@ export type ModelRow = ModelPricingSnapshot & {
 export const hasPricingValue = (value?: string) =>
   value !== undefined && value !== ''
 
-export const isBasePricingUnset = (snapshot?: ModelPricingSnapshot) =>
-  !snapshot ||
-  (snapshot.billingMode !== 'tiered_expr' &&
-    !hasPricingValue(snapshot.price) &&
-    !hasPricingValue(snapshot.ratio))
-
 const toNumberOrNull = (value?: string) => {
-  if (!hasPricingValue(value)) return null
+  if (!value?.trim()) return null
   const num = Number(value)
   return Number.isFinite(num) ? num : null
+}
+
+export const isBasePricingUnset = (snapshot?: ModelPricingSnapshot) => {
+  if (!snapshot) return true
+  if (snapshot.billingMode === 'tiered_expr') {
+    return !snapshot.billingExpr?.trim()
+  }
+  const base = toNumberOrNull(
+    snapshot.billingMode === 'per-request' ? snapshot.price : snapshot.ratio
+  )
+  return base === null || base < 0
 }
 
 const ratioToPrice = (ratio?: string, denominator?: string) => {
@@ -244,7 +243,7 @@ export const buildModelSnapshots = ({
     if (modeForModel === 'tiered_expr') {
       const fullExpr = billingExprMap[name] || ''
       const { billingExpr: pureExpr, requestRuleExpr } =
-        splitBillingExprAndRequestRules(fullExpr)
+        splitEditableBillingExpr(fullExpr)
       return {
         name,
         billingMode: 'tiered_expr',
