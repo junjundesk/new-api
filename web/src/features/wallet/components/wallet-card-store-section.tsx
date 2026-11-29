@@ -126,7 +126,18 @@ export function WalletCardStoreSection(props: { store: WalletCardStore }) {
             <iframe
               title={t('Card store checkout')}
               src={url.href}
-              sandbox='allow-forms allow-scripts allow-same-origin'
+              /*
+                Checkout buttons usually open the payment gateway with
+                window.open/target="_blank" (allow-popups,
+                allow-popups-to-escape-sandbox) or navigate the top window on
+                click (allow-top-navigation-by-user-activation). Without those
+                tokens the browser silently drops the click and the store looks
+                unresponsive. The store is admin-configured and cross-origin, so
+                the same-origin token cannot be combined with these to escape
+                the sandbox.
+              */
+              sandbox='allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-scripts allow-same-origin allow-top-navigation-by-user-activation'
+              allow='payment'
               referrerPolicy='no-referrer'
               loading='lazy'
               className='h-[min(65vh,36rem)] w-full rounded-md border'

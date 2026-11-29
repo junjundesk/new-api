@@ -115,8 +115,20 @@ test('card mode replaces gateway checkout, shows face value and bonus separately
   // Checkout scripts need the store's real origin for its cookies and sessionStorage.
   const permissions = new Set(frame.getAttribute('sandbox')?.split(/\s+/))
   expect(permissions).toEqual(
-    new Set(['allow-forms', 'allow-scripts', 'allow-same-origin'])
+    new Set([
+      'allow-forms',
+      'allow-modals',
+      'allow-popups',
+      'allow-popups-to-escape-sandbox',
+      'allow-scripts',
+      'allow-same-origin',
+      'allow-top-navigation-by-user-activation',
+    ])
   )
+  // Gateway hand-off must survive the sandbox, otherwise checkout clicks are dropped.
+  expect(permissions.has('allow-popups')).toBe(true)
+  expect(permissions.has('allow-top-navigation-by-user-activation')).toBe(true)
+  expect(frame).toHaveAttribute('allow', 'payment')
   expect(screen.getByRole('link', { name: 'Open card store' })).toHaveAttribute(
     'rel',
     'noopener noreferrer'
