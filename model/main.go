@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -154,7 +155,7 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 		}
 		if strings.HasPrefix(dsn, "local") {
 			common.SysLog("SQL_DSN not set, using SQLite as database")
-			db, err := gorm.Open(sqlite.Open(common.SQLitePath), newGormConfig(true))
+			db, err := openSQLite(common.SQLitePath, false)
 			return db, common.DatabaseTypeSQLite, err
 		}
 		// Use MySQL
@@ -172,7 +173,7 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error)
 	}
 	// Use SQLite
 	common.SysLog("SQL_DSN not set, using SQLite as database")
-	db, err := gorm.Open(sqlite.Open(common.SQLitePath), newGormConfig(true))
+	db, err := openSQLite(common.SQLitePath, false)
 	return db, common.DatabaseTypeSQLite, err
 }
 
@@ -236,17 +237,60 @@ func sqliteFilePath(dsn string) string {
 	return filepath.Clean(path)
 }
 
+// openSQLite sets per-connection pragmas through the go-sqlite driver. Only a
+// dedicated log file defaults to WAL so statistics readers don't block log writes.
+func openSQLite(dsn string, dedicatedLog bool) (*gorm.DB, error) {
+	path, rawQuery, _ := strings.Cut(dsn, "?")
+	params, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return nil, fmt.Errorf("invalid SQLite connection parameters: %w", err)
+	}
+
+	needsTimeout := true
+	useWAL := dedicatedLog && params.Get("mode") != "ro"
+	switch strings.ToLower(params.Get("immutable")) {
+	case "1", "true", "yes", "on":
+		useWAL = false
+	}
+	for _, pragma := range params["_pragma"] {
+		i := strings.IndexAny(pragma, "(=")
+		if i < 0 {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(pragma[:i])) {
+		case "busy_timeout", "main.busy_timeout":
+			needsTimeout = false
+		case "journal_mode", "main.journal_mode":
+			useWAL = false
+		}
+	}
+	if needsTimeout {
+		timeout := uint64(30000)
+		if legacy := params.Get("_busy_timeout"); legacy != "" {
+			// Older configurations use this alias, which go-sqlite ignores.
+			timeout, err = strconv.ParseUint(legacy, 10, 31)
+			if err != nil {
+				return nil, fmt.Errorf("invalid SQLite _busy_timeout: %w", err)
+			}
+		}
+		// The lock wait must be set before any pragma that needs a write lock.
+		params["_pragma"] = append([]string{fmt.Sprintf("busy_timeout(%d)", timeout)}, params["_pragma"]...)
+	}
+	params.Del("_busy_timeout")
+	if useWAL {
+		params.Add("_pragma", "journal_mode(WAL)")
+	}
+	return gorm.Open(sqlite.Open(path+"?"+params.Encode()), newGormConfig(true))
+}
+
 // openLogSQLite opens a dedicated SQLite file for usage logs. It refuses to
 // reuse the primary SQLite file because that would not separate anything.
 func openLogSQLite(dsn string) (*gorm.DB, error) {
 	if common.UsingMainDatabase(common.DatabaseTypeSQLite) && strings.EqualFold(sqliteFilePath(dsn), sqliteFilePath(common.SQLitePath)) {
 		return nil, fmt.Errorf("LOG_SQLITE_PATH must point to a different file than SQLITE_PATH")
 	}
-	if !strings.Contains(dsn, "?") {
-		dsn += "?_busy_timeout=30000"
-	}
 	common.SysLog("using SQLite as log database: " + sqliteFilePath(dsn))
-	return gorm.Open(sqlite.Open(dsn), newGormConfig(true))
+	return openSQLite(dsn, true)
 }
 
 func InitLogDB() (err error) {
