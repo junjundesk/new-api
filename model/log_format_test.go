@@ -77,7 +77,7 @@ func TestAttachRequestIPForAdminPreservesExistingAdminInfo(t *testing.T) {
 		},
 	}
 
-	attachRequestIPForAdmin(other, "2001:db8::42")
+	attachRequestIPForAdmin(other, "2001:db8::42", nil)
 
 	adminInfo, ok := other["admin_info"].(map[string]interface{})
 	require.True(t, ok)
@@ -86,7 +86,7 @@ func TestAttachRequestIPForAdminPreservesExistingAdminInfo(t *testing.T) {
 }
 
 func TestAttachRequestIPForAdminCreatesAdminInfo(t *testing.T) {
-	other := attachRequestIPForAdmin(nil, "203.0.113.42")
+	other := attachRequestIPForAdmin(nil, "203.0.113.42", nil)
 
 	adminInfo, ok := other["admin_info"].(map[string]interface{})
 	require.True(t, ok)

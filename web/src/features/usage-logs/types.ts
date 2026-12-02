@@ -137,6 +137,7 @@ export interface LogOtherData {
   fallback?: FallbackLogInfo
   admin_info?: {
     request_ip?: string
+    cdn_ip_candidates?: Array<{ header: string; ip: string }>
     is_multi_key?: boolean
     multi_key_index?: number
     use_channel?: number[]

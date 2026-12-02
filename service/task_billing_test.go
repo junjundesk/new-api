@@ -663,6 +663,32 @@ func TestRefundTaskQuota_Wallet(t *testing.T) {
 	assert.Zero(t, getTaskQuota(t, task.ID))
 }
 
+func TestCDNIPCandidatesSurviveAsyncRefundWithoutChangingClientIP(t *testing.T) {
+	truncate(t)
+	seedUser(t, 1, 1000)
+	seedChannel(t, 1)
+	task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
+	task.PrivateData.RequestIP = "198.51.100.1"
+	task.PrivateData.CDNIPCandidates = []common.CDNIPCandidate{{Header: "X-Cdn-Ip", IP: "203.0.113.5"}}
+	require.NoError(t, model.DB.Create(task).Error)
+	var loaded model.Task
+	require.NoError(t, model.DB.First(&loaded, task.ID).Error)
+	publicTask, err := common.Marshal(loaded)
+	require.NoError(t, err)
+	assert.NotContains(t, string(publicTask), "203.0.113.5")
+
+	require.True(t, RefundTaskQuota(context.Background(), &loaded, "task failed"))
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Empty(t, log.Ip)
+	other, err := common.StrToMap(log.Other)
+	require.NoError(t, err)
+	admin, ok := other["admin_info"].(map[string]interface{})
+	require.True(t, ok)
+	assert.Equal(t, "198.51.100.1", admin["request_ip"])
+	assert.Equal(t, []interface{}{map[string]interface{}{"header": "X-Cdn-Ip", "ip": "203.0.113.5"}}, admin["cdn_ip_candidates"])
+}
+
 func TestRefundTaskQuota_Subscription(t *testing.T) {
 	truncate(t)
 	ctx := context.Background()

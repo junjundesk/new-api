@@ -170,7 +170,7 @@ func formatUserLogs(logs []*Log, startIdx int) {
 	formatLogs(logs, startIdx, false)
 }
 
-func attachRequestIPForAdmin(other map[string]interface{}, requestIP string) map[string]interface{} {
+func attachRequestIPForAdmin(other map[string]interface{}, requestIP string, candidates []common.CDNIPCandidate) map[string]interface{} {
 	if other == nil {
 		other = map[string]interface{}{}
 	}
@@ -180,6 +180,9 @@ func attachRequestIPForAdmin(other map[string]interface{}, requestIP string) map
 		other["admin_info"] = adminInfo
 	}
 	adminInfo["request_ip"] = requestIP
+	if len(candidates) > 0 {
+		adminInfo[common.CDNIPCandidatesKey] = candidates
+	}
 	return other
 }
 
@@ -372,7 +375,7 @@ func RecordErrorLog(c *gin.Context, params RecordErrorLogParams) {
 	requestId := c.GetString(common.RequestIdKey)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
 	requestIP := requestClientIP(c)
-	other := attachRequestIPForAdmin(params.Other, requestIP)
+	other := attachRequestIPForAdmin(params.Other, requestIP, common.RequestCDNIPCandidates(c))
 	common.AttachRequestSourceToOther(other, c.Request)
 	common.AttachClientInfoToOther(other, c.GetHeader("User-Agent"))
 	otherStr := common.MapToJsonStr(other)
@@ -444,7 +447,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
 	createdAt := common.GetTimestamp()
 	requestIP := requestClientIP(c)
-	params.Other = attachRequestIPForAdmin(params.Other, requestIP)
+	params.Other = attachRequestIPForAdmin(params.Other, requestIP, common.RequestCDNIPCandidates(c))
 	common.AttachRequestSourceToOther(params.Other, c.Request)
 	otherStr := common.MapToJsonStr(params.Other)
 	group := resolveLogGroupName(userId, params.Group)
@@ -516,17 +519,18 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 }
 
 type RecordTaskBillingLogParams struct {
-	UserId    int
-	LogType   int
-	Content   string
-	ChannelId int
-	ModelName string
-	Quota     int
-	TokenId   int
-	Group     string
-	Other     map[string]interface{}
-	RequestIP string
-	NodeName  string // 任务发起节点；为空时回退当前节点
+	UserId          int
+	LogType         int
+	Content         string
+	ChannelId       int
+	ModelName       string
+	Quota           int
+	TokenId         int
+	Group           string
+	Other           map[string]interface{}
+	RequestIP       string
+	CDNIPCandidates []common.CDNIPCandidate
+	NodeName        string // 任务发起节点；为空时回退当前节点
 }
 
 func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
@@ -543,7 +547,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 	createdAt := common.GetTimestamp()
 	other := params.Other
 	if params.RequestIP != "" {
-		other = attachRequestIPForAdmin(other, params.RequestIP)
+		other = attachRequestIPForAdmin(other, params.RequestIP, params.CDNIPCandidates)
 	}
 	needRecordIP := false
 	if settingMap, err := GetUserSetting(params.UserId, false); err == nil {

@@ -71,7 +71,10 @@ reactTestGlobals.IS_REACT_ACT_ENVIRONMENT = true
 let host: HTMLDivElement | undefined
 let root: ReturnType<typeof createRoot> | undefined
 
-async function renderDetailsDialog(other: Record<string, unknown>) {
+async function renderDetailsDialog(
+  other: Record<string, unknown>,
+  isAdmin = true
+) {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -103,7 +106,7 @@ async function renderDetailsDialog(other: Record<string, unknown>) {
             request_id: 'req-1',
             upstream_request_id: '',
           }}
-          isAdmin
+          isAdmin={isAdmin}
           open
           onOpenChange={() => undefined}
         />
@@ -152,5 +155,54 @@ describe('log details request source', () => {
     await renderDetailsDialog({})
 
     assert.equal(detailLabel('Request Source'), undefined)
+    assert.equal(detailLabel('CDN IP candidates'), undefined)
+  })
+
+  test('shows conflicting CDN reports separately without changing the primary IP', async () => {
+    await renderDetailsDialog({
+      admin_info: {
+        request_ip: '192.0.2.1',
+        cdn_ip_candidates: [
+          { header: 'CF-Connecting-IP', ip: '198.51.100.1' },
+          { header: 'True-Client-IP', ip: '2001:db8::1' },
+        ],
+      },
+    })
+    assert.equal(
+      detailLabel('IP Address')?.nextElementSibling?.textContent,
+      '192.0.2.1'
+    )
+    const candidates =
+      detailLabel('CDN IP candidates')?.nextElementSibling?.textContent ?? ''
+    assert.match(candidates, /CF-Connecting-IP: 198\.51\.100\.1/)
+    assert.match(candidates, /True-Client-IP: 2001:db8::1/)
+    assert.match(candidates, /Candidate IPs differ/)
+  })
+
+  test('a single valid candidate is not promoted when the primary IP is missing', async () => {
+    await renderDetailsDialog({
+      admin_info: {
+        cdn_ip_candidates: [
+          null,
+          { header: 'True-Client-IP', ip: '2001:db8::1' },
+        ],
+      },
+    })
+    assert.ok(detailLabel('True-Client-IP: 2001:db8::1'))
+    assert.equal(detailLabel('IP Address'), undefined)
+    assert.doesNotMatch(document.body.textContent ?? '', /Candidate IPs differ/)
+  })
+
+  test('hides candidate values even if admin metadata reaches a non-admin view', async () => {
+    await renderDetailsDialog(
+      {
+        admin_info: {
+          cdn_ip_candidates: [{ header: 'True-Client-IP', ip: '198.51.100.2' }],
+        },
+      },
+      false
+    )
+    assert.equal(detailLabel('CDN IP candidates'), undefined)
+    assert.doesNotMatch(document.body.textContent ?? '', /198\.51\.100\.2/)
   })
 })

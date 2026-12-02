@@ -75,18 +75,20 @@ import {
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
-import { useUpdateOption } from '../hooks/use-update-option'
+import { useResetForm } from '../hooks/use-reset-form'
+import { useSaveOptions } from '../hooks/use-save-options'
 import type { LogCleanupTask } from '../types'
 import { LogDatabaseMigration } from './log-database-migration'
 
 const logSettingsSchema = z.object({
   LogConsumeEnabled: z.boolean(),
+  LogCDNIPCandidatesEnabled: z.boolean(),
 })
 
 type LogSettingsFormValues = z.infer<typeof logSettingsSchema>
 
 type LogSettingsSectionProps = {
-  defaultEnabled: boolean
+  defaultValues: LogSettingsFormValues
 }
 
 type ServerLogInfo = {
@@ -140,17 +142,14 @@ function isActiveLogCleanupTask(task: LogCleanupTask | null) {
   return task?.status === 'pending' || task?.status === 'running'
 }
 
-export function LogSettingsSection({
-  defaultEnabled,
-}: LogSettingsSectionProps) {
+export function LogSettingsSection(props: LogSettingsSectionProps) {
   const { t } = useTranslation()
-  const updateOption = useUpdateOption()
+  const { saveOptions, isSaving } = useSaveOptions()
   const form = useForm<LogSettingsFormValues>({
     resolver: zodResolver(logSettingsSchema),
-    defaultValues: {
-      LogConsumeEnabled: defaultEnabled,
-    },
+    defaultValues: props.defaultValues,
   })
+  useResetForm(form, props.defaultValues)
 
   const [purgeDate, setPurgeDate] = useState<Date | undefined>(() =>
     getDateDaysAgo(30)
@@ -173,10 +172,6 @@ export function LogSettingsSection({
       /* ignore */
     }
   }, [])
-
-  useEffect(() => {
-    form.reset({ LogConsumeEnabled: defaultEnabled })
-  }, [defaultEnabled, form])
 
   useEffect(() => {
     fetchServerLogInfo()
@@ -258,11 +253,12 @@ export function LogSettingsSection({
   }, [logCleanupActive, logCleanupTaskId, t])
 
   const onSubmit = async (values: LogSettingsFormValues) => {
-    if (values.LogConsumeEnabled === defaultEnabled) return
-    await updateOption.mutateAsync({
-      key: 'LogConsumeEnabled',
-      value: values.LogConsumeEnabled,
-    })
+    const keys = ['LogConsumeEnabled', 'LogCDNIPCandidatesEnabled'] as const
+    await saveOptions(
+      keys
+        .filter((key) => values[key] !== props.defaultValues[key])
+        .map((key) => ({ key, value: values[key] }))
+    )
   }
 
   const handleRequestCleanLogs = () => {
@@ -341,7 +337,7 @@ export function LogSettingsSection({
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            isSaving={isSaving}
             saveLabel='Save log settings'
           />
           <FormField
@@ -354,6 +350,30 @@ export function LogSettingsSection({
                   <FormDescription>
                     {t(
                       'Track per-request consumption to power usage analytics. Keeping this on increases database writes.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+                <FormMessage />
+              </SettingsSwitchItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name='LogCDNIPCandidatesEnabled'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>{t('Record CDN IP candidates')}</FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Save IP addresses reported by CDN headers in new logs for admin diagnostics. They do not replace the request IP.'
                     )}
                   </FormDescription>
                 </SettingsSwitchContent>

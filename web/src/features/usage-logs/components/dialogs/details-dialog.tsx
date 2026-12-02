@@ -535,6 +535,18 @@ export function DetailsDialog(props: DetailsDialogProps) {
     props.isAdmin
   )
   const showRequestIp = !!requestIp && (props.isAdmin || showTiming)
+  const cdnCandidates =
+    props.isAdmin && Array.isArray(adminInfo?.cdn_ip_candidates)
+      ? adminInfo.cdn_ip_candidates.filter(
+          (entry) =>
+            typeof entry?.header === 'string' &&
+            entry.header.trim() &&
+            typeof entry.ip === 'string' &&
+            entry.ip.trim()
+        )
+      : []
+  const conflictingCandidates =
+    new Set(cdnCandidates.map(({ ip }) => ip)).size > 1
   const topupAuditFields =
     isTopup && props.isAdmin && adminInfo
       ? ([
@@ -759,6 +771,26 @@ export function DetailsDialog(props: DetailsDialogProps) {
                 </span>
               }
               mono
+            />
+          )}
+
+          {cdnCandidates.length > 0 && (
+            <DetailRow
+              label={t('CDN IP candidates')}
+              value={
+                <>
+                  {cdnCandidates.map(({ header, ip }) => (
+                    <span key={`${header}:${ip}`} className='block font-mono'>
+                      {header}: {ip}
+                    </span>
+                  ))}
+                  {conflictingCandidates && (
+                    <span className='text-muted-foreground'>
+                      {t('Candidate IPs differ; none is selected.')}
+                    </span>
+                  )}
+                </>
+              }
             />
           )}
 

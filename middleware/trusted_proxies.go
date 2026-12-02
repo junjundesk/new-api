@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/textproto"
 	"os"
 	"strings"
@@ -79,5 +80,24 @@ func ConfigureTrustedProxies(engine *gin.Engine) error {
 	if err := engine.SetTrustedProxies(trustedProxies); err != nil {
 		return fmt.Errorf("invalid TRUSTED_PROXIES: %w", err)
 	}
+	// Only an explicit allowlist enables header diagnostics. Never inherit
+	// Gin's compatibility defaults or base this decision on c.ClientIP().
+	prefixes := make([]*net.IPNet, 0, len(trustedProxies))
+	for _, proxy := range trustedProxies {
+		if ip := net.ParseIP(proxy); ip != nil {
+			if v4 := ip.To4(); v4 != nil {
+				ip = v4
+			}
+			bits := len(ip) * 8
+			prefixes = append(prefixes, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
+			continue
+		}
+		_, prefix, err := net.ParseCIDR(proxy)
+		if err != nil {
+			return fmt.Errorf("invalid TRUSTED_PROXIES: %w", err)
+		}
+		prefixes = append(prefixes, prefix)
+	}
+	engine.Use(captureCDNIPCandidates(prefixes))
 	return nil
 }

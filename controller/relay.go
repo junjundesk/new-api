@@ -884,6 +884,7 @@ func RelayTask(c *gin.Context) {
 		task.PrivateData.TokenId = relayInfo.TokenId
 		task.PrivateData.NodeName = common.NodeName
 		task.PrivateData.RequestIP = common.RequestClientIP(c)
+		task.PrivateData.CDNIPCandidates = common.RequestCDNIPCandidates(c)
 		task.PrivateData.BillingContext = &model.TaskBillingContext{
 			Version:           1,
 			GroupRatioSource:  relayInfo.PriceData.GroupRatioInfo.Source,
