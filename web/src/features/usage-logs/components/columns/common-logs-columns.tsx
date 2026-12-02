@@ -55,7 +55,7 @@ import {
   formatModelName,
   formatRatioCompact,
   getLogChannelGroup,
-  getRequestIpForDisplay,
+  getCommonLogColumnIp,
   getTieredBillingSummary,
   hasAnyCacheTokens,
   parseLogOther,
@@ -667,16 +667,10 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
         header: t('IP Address'),
         accessorFn: (row) => {
           const other = parseLogOther(row.other)
-          return getRequestIpForDisplay(row.ip, other?.admin_info, true)
+          return getCommonLogColumnIp(row.ip, other?.admin_info)
         },
-        cell: ({ row }) => {
-          const log = row.original
-          const other = parseLogOther(log.other)
-          const requestIp = getRequestIpForDisplay(
-            log.ip,
-            other?.admin_info,
-            true
-          )
+        cell: ({ getValue }) => {
+          const requestIp = getValue<string>()
 
           if (!requestIp) {
             return <span className='text-muted-foreground text-xs'>-</span>

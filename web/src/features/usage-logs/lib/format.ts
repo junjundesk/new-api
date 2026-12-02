@@ -187,6 +187,25 @@ export function getRequestIpForDisplay(
   return (isAdmin ? adminInfo?.request_ip : undefined) || logIp
 }
 
+// Only the admin table substitutes a candidate; details retain the recorded IP.
+export function getCommonLogColumnIp(
+  logIp: string,
+  adminInfo: LogOtherData['admin_info']
+): string {
+  const candidates = adminInfo?.cdn_ip_candidates
+  if (Array.isArray(candidates)) {
+    const matches = candidates.filter((entry) => {
+      if (typeof entry?.header !== 'string' || typeof entry.ip !== 'string') {
+        return false
+      }
+      const header = entry.header.trim().toLowerCase()
+      return header !== '' && header !== 'x-real-ip' && entry.ip.trim() !== ''
+    })
+    if (matches.length === 1) return matches[0].ip.trim()
+  }
+  return getRequestIpForDisplay(logIp, adminInfo, true)
+}
+
 /**
  * Pick the group the channel column links to. It is always one of the
  * channel's current groups (resolved by the backend on admin reads), so the
