@@ -65,6 +65,7 @@ func InitEnv() {
 		log.Println("警告：未设置 CRYPTO_SECRET，将回退使用 SESSION_SECRET。建议单独设置随机的 CRYPTO_SECRET。")
 		CryptoSecret = SessionSecret
 	}
+	CryptoSecretConfigured = os.Getenv("CRYPTO_SECRET") != "" || os.Getenv("SESSION_SECRET") != ""
 	if err := InitSessionCookieSettings(); err != nil {
 		log.Fatal(err)
 	}

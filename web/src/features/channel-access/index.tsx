@@ -43,6 +43,7 @@ import { formatTimestamp } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { listExternalKeys, revokeExternalKey, type ExternalKey } from './api'
+import { RevealExternalKey } from './components/external-key-dialog'
 import { IssueKeyDialog } from './components/issue-key-dialog'
 
 const route = getRouteApi('/_authenticated/channel-access')
@@ -63,7 +64,7 @@ export function ChannelAccess() {
   const [revoke, setRevoke] = useState<ExternalKey | null>(null)
   const client = useQueryClient()
   const list = useQuery({
-    queryKey: ['external-channel-keys', page],
+    queryKey: ['external-channel-keys', user?.id, page],
     queryFn: () => listExternalKeys(page, pageSize),
   })
   const revocation = useMutation({
@@ -172,6 +173,11 @@ export function ChannelAccess() {
                         >
                           {t('View logs')}
                         </Button>
+                        {canIssue &&
+                          key.can_reveal &&
+                          key.status === API_KEY_STATUS.ENABLED && (
+                            <RevealExternalKey id={key.id} name={key.name} />
+                          )}
                         {canIssue && key.status === API_KEY_STATUS.ENABLED && (
                           <Button
                             variant='destructive'

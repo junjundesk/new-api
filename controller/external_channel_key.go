@@ -40,7 +40,7 @@ func GetExternalChannelKeys(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
-	keys, total, err := model.ListExternalChannelKeys(page)
+	keys, total, err := model.ListExternalChannelKeys(page, c.GetInt("id"))
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -48,6 +48,23 @@ func GetExternalChannelKeys(c *gin.Context) {
 	page.SetItems(keys)
 	page.SetTotal(int(total))
 	common.ApiSuccess(c, page)
+}
+
+func RevealExternalChannelKey(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	key, err := model.RevealExternalChannelKey(id, c.GetInt("id"))
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			common.SysError("failed to reveal external channel key: " + err.Error())
+		}
+		common.ApiErrorI18n(c, i18n.MsgNotFound)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"key": key})
 }
 
 func RevokeExternalChannelKey(c *gin.Context) {

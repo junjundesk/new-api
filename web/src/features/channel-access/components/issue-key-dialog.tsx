@@ -34,10 +34,10 @@ import {
   CHANNEL_STATUS,
   CHANNEL_STATUS_LABELS,
 } from '@/features/channels/constants'
-import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { useDebounce } from '@/hooks/use-debounce'
 
 import { issueExternalKey } from '../api'
+import { ExternalKeyDialog } from './external-key-dialog'
 
 const schema = z.object({
   name: z
@@ -59,9 +59,7 @@ export function IssueKeyDialog(props: Props) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
   const keyword = useDebounce(search.trim(), 250)
-  // Keep the one-time secret inside this dialog, never in query/persistent state.
   const [secret, setSecret] = useState('')
-  const { copyToClipboard } = useCopyToClipboard()
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -98,6 +96,16 @@ export function IssueKeyDialog(props: Props) {
     }
   })
 
+  if (secret) {
+    return (
+      <ExternalKeyDialog
+        title={t('Issue external key')}
+        secret={secret}
+        onClose={props.onClose}
+      />
+    )
+  }
+
   return (
     <Dialog
       open
@@ -105,153 +113,123 @@ export function IssueKeyDialog(props: Props) {
         if (!open && !isSubmitting) props.onClose()
       }}
       title={t('Issue external key')}
-      description={
-        secret
-          ? t('Copy this key now. It cannot be shown again.')
-          : t(
-              'Usage is billed to your account and recorded in external access logs.'
-            )
-      }
+      description={t(
+        'Usage is billed to your account and recorded in external access logs.'
+      )}
     >
-      {secret ? (
-        <div className='space-y-3'>
-          <Label htmlFor='issued-key'>{t('External key')}</Label>
+      <form onSubmit={submit} className='space-y-4' noValidate>
+        <div className='grid gap-2'>
+          <Label htmlFor='external-key-name'>{t('Key name')}</Label>
           <Input
-            id='issued-key'
-            readOnly
-            value={secret}
-            className='font-mono'
-            onFocus={(e) => e.target.select()}
+            id='external-key-name'
+            autoComplete='off'
+            {...form.register('name')}
+            aria-invalid={!!errors.name}
           />
-          <p className='text-muted-foreground text-sm'>
-            {t(
-              'Use this key with the same API base URL as your personal keys.'
-            )}
-          </p>
-          <div className='flex justify-end gap-2'>
-            <Button variant='outline' onClick={props.onClose}>
-              {t('Close')}
-            </Button>
-            <Button onClick={() => void copyToClipboard(secret)}>
-              {t('Copy Key')}
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <form onSubmit={submit} className='space-y-4' noValidate>
-          <div className='grid gap-2'>
-            <Label htmlFor='external-key-name'>{t('Key name')}</Label>
-            <Input
-              id='external-key-name'
-              autoComplete='off'
-              {...form.register('name')}
-              aria-invalid={!!errors.name}
-            />
-            {errors.name && (
-              <p role='alert' className='text-destructive text-sm'>
-                {t('Enter a valid key name (up to 50 bytes).')}
-              </p>
-            )}
-          </div>
-          <div className='grid gap-2'>
-            <Label htmlFor='external-channel'>{t('Bound channel')}</Label>
-            <Input
-              aria-label={t('Search channels')}
-              placeholder={t('Search channels')}
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value)
-                form.setValue('channel_id', 0)
-              }}
-            />
-            <Controller
-              control={form.control}
-              name='channel_id'
-              render={({ field }) => (
-                <NativeSelect
-                  id='external-channel'
-                  className='w-full'
-                  ref={field.ref}
-                  value={field.value}
-                  onBlur={field.onBlur}
-                  onChange={(e) => field.onChange(Number(e.target.value))}
-                  aria-invalid={!!errors.channel_id}
-                >
-                  <NativeSelectOption value={0}>
-                    {t('Select a channel')}
-                  </NativeSelectOption>
-                  {field.value > 0 &&
-                    !channels.data?.some(
-                      (channel) => channel.id === field.value
-                    ) && (
-                      <NativeSelectOption value={field.value}>
-                        #{field.value}
-                      </NativeSelectOption>
-                    )}
-                  {channels.data?.map((channel) => (
-                    <NativeSelectOption value={channel.id} key={channel.id}>
-                      #{channel.id} · {channel.name}
-                      {channel.status !== CHANNEL_STATUS.ENABLED &&
-                        ` · ${t(CHANNEL_STATUS_LABELS[channel.status as keyof typeof CHANNEL_STATUS_LABELS] ?? 'Unknown')}`}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-              )}
-            />
-            {errors.channel_id && (
-              <p role='alert' className='text-destructive text-sm'>
-                {t('Select a channel')}
-              </p>
-            )}
-            {channels.isError && (
-              <p role='alert' className='text-destructive text-sm'>
-                {t('Failed to load channels')}
-              </p>
-            )}
-          </div>
-          <div className='space-y-2'>
-            <div className='flex items-center gap-2'>
-              <Controller
-                name='allow_disabled'
-                control={form.control}
-                render={({ field }) => (
-                  <Switch
-                    id='external-allow-disabled'
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                )}
-              />
-              <Label htmlFor='external-allow-disabled'>
-                {t('Allow calls while manually disabled')}
-              </Label>
-            </div>
-            <p className='text-muted-foreground text-sm'>
-              {t(
-                'Disabled channels can be bound without enabling them. Automatically disabled channels never accept external calls.'
-              )}
-            </p>
-          </div>
-          {errors.root && (
-            <p className='text-destructive text-sm' role='alert'>
-              {errors.root.message}
+          {errors.name && (
+            <p role='alert' className='text-destructive text-sm'>
+              {t('Enter a valid key name (up to 50 bytes).')}
             </p>
           )}
-          <div className='flex justify-end gap-2'>
-            <Button
-              type='button'
-              variant='outline'
-              disabled={isSubmitting}
-              onClick={props.onClose}
-            >
-              {t('Cancel')}
-            </Button>
-            <Button type='submit' disabled={isSubmitting}>
-              {t('Issue external key')}
-            </Button>
+        </div>
+        <div className='grid gap-2'>
+          <Label htmlFor='external-channel'>{t('Bound channel')}</Label>
+          <Input
+            aria-label={t('Search channels')}
+            placeholder={t('Search channels')}
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value)
+              form.setValue('channel_id', 0)
+            }}
+          />
+          <Controller
+            control={form.control}
+            name='channel_id'
+            render={({ field }) => (
+              <NativeSelect
+                id='external-channel'
+                className='w-full'
+                ref={field.ref}
+                value={field.value}
+                onBlur={field.onBlur}
+                onChange={(e) => field.onChange(Number(e.target.value))}
+                aria-invalid={!!errors.channel_id}
+              >
+                <NativeSelectOption value={0}>
+                  {t('Select a channel')}
+                </NativeSelectOption>
+                {field.value > 0 &&
+                  !channels.data?.some(
+                    (channel) => channel.id === field.value
+                  ) && (
+                    <NativeSelectOption value={field.value}>
+                      #{field.value}
+                    </NativeSelectOption>
+                  )}
+                {channels.data?.map((channel) => (
+                  <NativeSelectOption value={channel.id} key={channel.id}>
+                    #{channel.id} · {channel.name}
+                    {channel.status !== CHANNEL_STATUS.ENABLED &&
+                      ` · ${t(CHANNEL_STATUS_LABELS[channel.status as keyof typeof CHANNEL_STATUS_LABELS] ?? 'Unknown')}`}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            )}
+          />
+          {errors.channel_id && (
+            <p role='alert' className='text-destructive text-sm'>
+              {t('Select a channel')}
+            </p>
+          )}
+          {channels.isError && (
+            <p role='alert' className='text-destructive text-sm'>
+              {t('Failed to load channels')}
+            </p>
+          )}
+        </div>
+        <div className='space-y-2'>
+          <div className='flex items-center gap-2'>
+            <Controller
+              name='allow_disabled'
+              control={form.control}
+              render={({ field }) => (
+                <Switch
+                  id='external-allow-disabled'
+                  checked={field.value}
+                  onCheckedChange={field.onChange}
+                />
+              )}
+            />
+            <Label htmlFor='external-allow-disabled'>
+              {t('Allow calls while manually disabled')}
+            </Label>
           </div>
-        </form>
-      )}
+          <p className='text-muted-foreground text-sm'>
+            {t(
+              'Disabled channels can be bound without enabling them. Automatically disabled channels never accept external calls.'
+            )}
+          </p>
+        </div>
+        {errors.root && (
+          <p className='text-destructive text-sm' role='alert'>
+            {errors.root.message}
+          </p>
+        )}
+        <div className='flex justify-end gap-2'>
+          <Button
+            type='button'
+            variant='outline'
+            disabled={isSubmitting}
+            onClick={props.onClose}
+          >
+            {t('Cancel')}
+          </Button>
+          <Button type='submit' disabled={isSubmitting}>
+            {t('Issue external key')}
+          </Button>
+        </div>
+      </form>
     </Dialog>
   )
 }

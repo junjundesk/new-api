@@ -38,8 +38,9 @@ type Token struct {
 	DeletedAt          gorm.DeletedAt `gorm:"index"`
 
 	// ExternalChannelId is immutable. Zero denotes a personal key, including pre-migration rows.
-	ExternalChannelId     int  `json:"-" gorm:"<-:create;not null;default:0;index"`
-	ExternalAllowDisabled bool `json:"-" gorm:"<-:create"`
+	ExternalChannelId     int     `json:"-" gorm:"<-:create;not null;default:0;index"`
+	ExternalAllowDisabled bool    `json:"-" gorm:"<-:create"`
+	ExternalKeyCiphertext *string `json:"-" gorm:"type:text"`
 }
 
 func (token *Token) GetModelMappings() ([]setting.TokenModelMapping, error) {
@@ -147,6 +148,7 @@ func (token *Token) SetAutoGroups(groups []string) error {
 
 func (token *Token) Clean() {
 	token.Key = ""
+	token.ExternalKeyCiphertext = nil
 }
 
 func MaskTokenKey(key string) string {

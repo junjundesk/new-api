@@ -75,7 +75,7 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
-it('binds a disabled channel without authorizing disabled calls by default and shows the key only once', async () => {
+it('binds a disabled channel without authorizing disabled calls by default and clears the issued key when the dialog closes', async () => {
   const user = renderForm()
   await user.selectOptions(
     screen.getByLabelText('Bound channel'),

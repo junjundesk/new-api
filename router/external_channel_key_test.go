@@ -11,10 +11,13 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -30,6 +33,9 @@ func newExternalKeyFixture(t *testing.T) *externalKeyFixture {
 	t.Helper()
 	require.NoError(t, i18n.Init())
 	setupChannelKeyRouteTestDB(t)
+	secret, configured := common.CryptoSecret, common.CryptoSecretConfigured
+	common.CryptoSecret, common.CryptoSecretConfigured = "external-key-test-secret", true
+	t.Cleanup(func() { common.CryptoSecret, common.CryptoSecretConfigured = secret, configured })
 	require.NoError(t, model.DB.AutoMigrate(&model.Token{}, &model.Ability{}, &model.ActivityCode{}, &model.ActivityGrant{}))
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
@@ -133,6 +139,145 @@ func TestExternalChannelKeyIsRelayOnlyAndHonorsChannelState(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, f.request("GET", "/v1/models", private, "").Code)
 	require.NoError(t, model.DB.Delete(&f.channel).Error)
 	assert.Equal(t, http.StatusForbidden, f.request("GET", "/v1/models", private, "").Code)
+}
+
+func TestExternalChannelKeyRevealScope(t *testing.T) {
+	f := newExternalKeyFixture(t)
+	master := common.IsMasterNode
+	common.IsMasterNode = true
+	t.Cleanup(func() { common.IsMasterNode = master })
+	require.NoError(t, model.DB.AutoMigrate(&model.AuthzRole{}, &model.CasbinRule{}))
+	require.NoError(t, authz.Init(model.DB))
+	require.NoError(t, model.DB.Model(&f.owner).Update("role", common.RoleAdminUser).Error)
+	key := f.issue(t, true) // ordinary channel operator, not root
+	var issued model.Token
+	require.NoError(t, model.DB.First(&issued).Error)
+	require.NotNil(t, issued.ExternalKeyCiphertext)
+	raw := strings.TrimPrefix(key, "sk-ext-")
+	assert.Equal(t, model.ExternalKeyDigest(raw), issued.Key)
+	assert.NotContains(t, *issued.ExternalKeyCiphertext, raw)
+
+	legacy := model.Token{UserId: f.owner.Id, ExternalChannelId: f.channel.Id, Key: model.ExternalKeyDigest("legacy-secret")}
+	personal := model.Token{UserId: f.owner.Id, Key: "personal-key"}
+	require.NoError(t, legacy.Insert())
+	require.NoError(t, personal.Insert())
+	_, err := model.ValidateExternalChannelKey("legacy-secret")
+	require.NoError(t, err)
+	root := model.User{Username: "other-root", AffCode: "other-root", Role: common.RoleRootUser, Status: common.UserStatusEnabled}
+	root.SetAccessToken("other-pat")
+	require.NoError(t, model.DB.Create(&root).Error)
+
+	const base = "/api/channel/external-keys"
+	listFlags := func(pat string) map[int]bool {
+		t.Helper()
+		w := f.request("GET", base, pat, "")
+		var body struct {
+			Success bool
+			Data    struct {
+				Items []struct {
+					ID        int
+					CanReveal *bool `json:"can_reveal"`
+				}
+			}
+		}
+		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &body))
+		require.True(t, body.Success)
+		for _, sensitive := range []string{raw, issued.Key, *issued.ExternalKeyCiphertext, legacy.Key, personal.Key, f.channel.Key} {
+			assert.NotContains(t, w.Body.String(), sensitive)
+		}
+		flags := map[int]bool{}
+		for _, row := range body.Data.Items {
+			require.NotNil(t, row.CanReveal)
+			flags[row.ID] = *row.CanReveal
+		}
+		return flags
+	}
+	assert.Equal(t, map[int]bool{issued.Id: true, legacy.Id: false}, listFlags("issuer-pat"))
+	assert.Equal(t, map[int]bool{issued.Id: false, legacy.Id: false}, listFlags("other-pat"))
+	reveal := func(id int, pat string) *httptest.ResponseRecorder {
+		return f.request("POST", fmt.Sprintf("%s/%d/reveal", base, id), pat, "")
+	}
+	w := reveal(issued.Id, "issuer-pat")
+	assert.Contains(t, w.Header().Get("Cache-Control"), "no-store")
+	var success struct {
+		Success bool
+		Data    map[string]string
+	}
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &success))
+	require.True(t, success.Success)
+	assert.Equal(t, map[string]string{"key": key}, success.Data)
+	missing := reveal(9999, "issuer-pat").Body.String()
+	require.Contains(t, missing, `"success":false`)
+	assert.NotContains(t, missing, `"key":`)
+	for _, denied := range []*httptest.ResponseRecorder{reveal(issued.Id, "other-pat"), reveal(legacy.Id, "issuer-pat"), reveal(personal.Id, "issuer-pat")} {
+		assert.JSONEq(t, missing, denied.Body.String())
+	}
+	assert.Equal(t, http.StatusUnauthorized, reveal(issued.Id, key).Code)
+	require.NoError(t, authz.SetUserPermissions(f.owner.Id, authz.PermissionsMap{authz.ResourceChannel: {authz.ActionRead: true, authz.ActionOperate: false}}))
+	assert.True(t, listFlags("issuer-pat")[issued.Id], "metadata describes row eligibility, not RBAC")
+	assert.Equal(t, http.StatusForbidden, reveal(issued.Id, "issuer-pat").Code)
+	require.NoError(t, authz.ClearUserPermissions(f.owner.Id))
+	require.Contains(t, f.request("DELETE", fmt.Sprintf("%s/%d", base, issued.Id), "issuer-pat", "").Body.String(), `"success":true`)
+	assert.Equal(t, map[int]bool{issued.Id: false, legacy.Id: false}, listFlags("issuer-pat"))
+	assert.JSONEq(t, missing, reveal(issued.Id, "issuer-pat").Body.String())
+	var revoked model.Token
+	require.NoError(t, model.DB.First(&revoked, issued.Id).Error)
+	assert.Nil(t, revoked.ExternalKeyCiphertext)
+}
+
+func TestExternalChannelKeyRevealRateLimit(t *testing.T) {
+	f := newExternalKeyFixture(t)
+	key := f.issue(t, true)
+	var issued model.Token
+	require.NoError(t, model.DB.First(&issued).Error)
+
+	// A fresh shared limiter avoids dependence on requests made by other tests.
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	oldClient, oldRedis := common.RDB, common.RedisEnabled
+	enabled, limit, duration := common.CriticalRateLimitEnable, common.CriticalRateLimitNum, common.CriticalRateLimitDuration
+	common.RDB, common.RedisEnabled = client, true
+	common.CriticalRateLimitEnable, common.CriticalRateLimitNum, common.CriticalRateLimitDuration = true, 1, 30
+	t.Cleanup(func() {
+		common.RDB, common.RedisEnabled = oldClient, oldRedis
+		common.CriticalRateLimitEnable, common.CriticalRateLimitNum, common.CriticalRateLimitDuration = enabled, limit, duration
+		_ = client.Close()
+	})
+	f.router = gin.New()
+	registerChannelRoutes(f.router.Group("/api"))
+	path := fmt.Sprintf("/api/channel/external-keys/%d/reveal", issued.Id)
+	require.Contains(t, f.request("POST", path, "issuer-pat", "").Body.String(), key)
+	limited := f.request("POST", path, "issuer-pat", "")
+	assert.Equal(t, http.StatusTooManyRequests, limited.Code)
+	assert.Contains(t, limited.Header().Get("Cache-Control"), "no-store")
+	assert.NotContains(t, limited.Body.String(), key)
+}
+
+func TestExternalChannelKeyRecoveryFailsClosed(t *testing.T) {
+	f := newExternalKeyFixture(t)
+	common.CryptoSecretConfigured = false
+	w := f.request("POST", "/api/channel/external-keys", "issuer-pat", fmt.Sprintf(`{"name":"partner","channel_id":%d}`, f.channel.Id))
+	require.Contains(t, w.Body.String(), `"success":false`)
+	var count int64
+	require.NoError(t, model.DB.Model(&model.Token{}).Count(&count).Error)
+	require.Zero(t, count)
+	common.CryptoSecretConfigured = true
+	key := f.issue(t, true)
+	f.issue(t, true)
+	var tokens []model.Token
+	require.NoError(t, model.DB.Order("id").Find(&tokens).Error)
+	require.Len(t, tokens, 2)
+	revealPath := fmt.Sprintf("/api/channel/external-keys/%d/reveal", tokens[0].Id)
+	common.CryptoSecret = "different persistent secret"
+	denied := f.request("POST", revealPath, "issuer-pat", "")
+	require.Contains(t, denied.Body.String(), `"success":false`)
+	assert.NotContains(t, denied.Body.String(), `"key":`)
+	common.CryptoSecret = "external-key-test-secret"
+	require.Contains(t, f.request("POST", revealPath, "issuer-pat", "").Body.String(), key)
+	// A valid envelope copied from a sibling row must not disclose either key.
+	require.NoError(t, model.DB.Model(&tokens[0]).Update("external_key_ciphertext", tokens[1].ExternalKeyCiphertext).Error)
+	assert.JSONEq(t, denied.Body.String(), f.request("POST", revealPath, "issuer-pat", "").Body.String())
+	assert.Equal(t, http.StatusOK, f.request("GET", "/v1/models", key, "").Code)
 }
 
 func externalKeyUpstream(t *testing.T, key, content string) *httptest.Server {

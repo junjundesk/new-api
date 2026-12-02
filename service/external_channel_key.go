@@ -26,12 +26,12 @@ func IssueExternalChannelKey(userID, channelID int, name string, allowDisabled b
 	}
 	now := common.GetTimestamp()
 	token := &model.Token{
-		UserId: userID, Name: name, Key: model.ExternalKeyDigest(secret),
+		UserId: userID, Name: name,
 		ExternalChannelId: channelID, ExternalAllowDisabled: allowDisabled,
 		Status: common.TokenStatusEnabled, CreatedTime: now, AccessedTime: now,
 		ExpiredTime: -1, UnlimitedQuota: true,
 	}
-	if err := token.Insert(); err != nil {
+	if err := token.InsertExternalChannelKey(secret); err != nil {
 		return "", err
 	}
 	return "sk-" + model.ExternalKeyPrefix + secret, nil

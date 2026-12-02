@@ -27,6 +27,7 @@ export interface ExternalKey {
   channel_id: number
   channel_name: string
   allow_disabled: boolean
+  can_reveal: boolean
   status: number
   created_time: number
 }
@@ -49,6 +50,16 @@ export async function issueExternalKey(binding: {
   const { data } = await api.post<Reply<{ key: string }>>(endpoint, binding, {
     skipBusinessError: true,
   })
+  if (!data.success || !data.data?.key) throw new Error(data.message)
+  return data.data.key
+}
+
+export async function revealExternalKey(id: number) {
+  const { data } = await api.post<Reply<{ key: string }>>(
+    `${endpoint}/${id}/reveal`,
+    undefined,
+    { skipBusinessError: true }
+  )
   if (!data.success || !data.data?.key) throw new Error(data.message)
   return data.data.key
 }

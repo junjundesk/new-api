@@ -46,8 +46,9 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('requires confirmation to revoke a key and keeps the link to its historical logs', async () => {
+async function renderAccess(canReveal = true) {
   const key = {
+    can_reveal: canReveal,
     id: 18,
     name: 'Partner A',
     username: 'issuer',
@@ -100,7 +101,37 @@ it('requires confirmation to revoke a key and keeps the link to its historical l
   await act(async () => {
     await router.load()
   })
-  const user = userEvent.setup()
+  return { router, revoke, user: userEvent.setup() }
+}
+
+it('loads the selected key on demand, copies it, and clears it on close', async () => {
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true, data: { key: 'sk-ext-example' } },
+  })
+  const { user } = await renderAccess()
+  const reveal = await screen.findByRole('button', { name: 'Reveal key' })
+  expect(post).not.toHaveBeenCalled()
+  await user.click(reveal)
+  expect(post.mock.calls[0][0]).toBe('/api/channel/external-keys/18/reveal')
+  expect(await screen.findByLabelText('External key')).toHaveValue(
+    'sk-ext-example'
+  )
+  await user.click(screen.getByRole('button', { name: 'Copy Key' }))
+  expect(await navigator.clipboard.readText()).toBe('sk-ext-example')
+  await user.keyboard('{Escape}')
+  expect(screen.queryByDisplayValue('sk-ext-example')).not.toBeInTheDocument()
+})
+
+it('does not offer to reveal an unrecoverable key', async () => {
+  await renderAccess(false)
+  expect(await screen.findByText('Partner A', { exact: false })).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Reveal key' })
+  ).not.toBeInTheDocument()
+})
+
+it('requires confirmation to revoke a key and keeps the link to its historical logs', async () => {
+  const { router, revoke, user } = await renderAccess()
   await user.click(await screen.findByRole('button', { name: 'Revoke' }))
   const dialog = await screen.findByRole('alertdialog', {
     name: 'Revoke external key?',
@@ -108,6 +139,9 @@ it('requires confirmation to revoke a key and keeps the link to its historical l
   expect(revoke).not.toHaveBeenCalled()
   await user.click(within(dialog).getByRole('button', { name: 'Revoke' }))
   expect(await screen.findByText('Revoked')).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Reveal key' })
+  ).not.toBeInTheDocument()
   expect(revoke).toHaveBeenCalledWith('/api/channel/external-keys/18')
   await user.click(screen.getByText('View logs'))
   expect(await screen.findByRole('heading', { name: 'Logs' })).toBeVisible()
