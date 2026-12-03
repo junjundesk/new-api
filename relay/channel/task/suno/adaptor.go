@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
 	taskcommon "github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -38,25 +39,17 @@ func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) (taskErr *dto.TaskError) {
 	action := strings.ToUpper(c.Param("action"))
 
-	var sunoRequest *dto.SunoSubmitReq
-	err := common.UnmarshalBodyReusable(c, &sunoRequest)
-	if err != nil {
-		taskErr = service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
-		return
+	v, _ := c.Get("task_request")
+	sunoRequest, _ := v.(*dto.SunoSubmitReq)
+	if sunoRequest == nil {
+		sunoRequest = new(dto.SunoSubmitReq)
+		if err := common.UnmarshalBodyReusable(c, sunoRequest); err != nil {
+			return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+		}
 	}
-	err = actionValidate(c, sunoRequest, action)
-	if err != nil {
-		taskErr = service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
-		return
+	if err := actionValidate(c, sunoRequest, action); err != nil {
+		return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
 	}
-
-	//if sunoRequest.ContinueClipId != "" {
-	//	if sunoRequest.TaskID == "" {
-	//		taskErr = service.TaskErrorWrapperLocal(fmt.Errorf("task id is empty"), "invalid_request", http.StatusBadRequest)
-	//		return
-	//	}
-	//	info.OriginTaskID = sunoRequest.TaskID
-	//}
 
 	info.Action = action
 	c.Set("task_request", sunoRequest)
@@ -128,8 +121,8 @@ func (a *TaskAdaptor) GetChannelName() string {
 	return ChannelName
 }
 
-func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy string) (*http.Response, error) {
-	requestUrl := fmt.Sprintf("%s/suno/fetch", baseUrl)
+func (a *TaskAdaptor) FetchTask(endpoint model.TaskEndpoint, body map[string]any, proxy string) (*http.Response, error) {
+	requestUrl := fmt.Sprintf("%s/suno/fetch", endpoint.BaseURL)
 	byteBody, err := common.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -141,8 +134,8 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+key)
-	client, err := service.GetHttpClientWithProxy(proxy)
+	req.Header.Set("Authorization", "Bearer "+endpoint.Key)
+	client, err := service.TaskPollingClient(proxy, endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)
 	}

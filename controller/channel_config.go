@@ -20,9 +20,16 @@ const (
 	maxChannelConfigBytes   = 8 << 20
 )
 
-type channelConfig struct {
-	Version  int                  `json:"version"`
-	Channels []channelConfigEntry `json:"channels"`
+type channelConfig[Entry any] struct {
+	Version  int     `json:"version"`
+	Channels []Entry `json:"channels"`
+}
+
+// An enabled fallback is exported with its URL but never its credential.
+// The operator must supply a new key (or explicitly disable it) on import.
+type channelImportEntry struct {
+	channelConfigEntry
+	FallbackKey string `json:"fallback_key"`
 }
 
 // Only portable settings belong here. IDs, balances, usage, test history and
@@ -36,6 +43,8 @@ type channelConfigEntry struct {
 	Status             int                   `json:"status,omitempty"`
 	BaseURL            *string               `json:"base_url,omitempty"`
 	BaseURLs           []string              `json:"base_urls,omitempty"`
+	FallbackEnabled    bool                  `json:"fallback_enabled,omitempty"`
+	FallbackBaseURL    string                `json:"fallback_base_url,omitempty"`
 	OpenAIOrganization *string               `json:"openai_organization,omitempty"`
 	TestModel          *string               `json:"test_model,omitempty"`
 	Priority           *int64                `json:"priority,omitempty"`
@@ -98,7 +107,7 @@ func ExportChannelConfig(c *gin.Context) {
 	for _, ch := range channels {
 		byID[ch.Id] = ch
 	}
-	config := channelConfig{Version: channelConfigVersion, Channels: make([]channelConfigEntry, 0, len(channels))}
+	config := channelConfig[channelConfigEntry]{Version: channelConfigVersion, Channels: make([]channelConfigEntry, 0, len(channels))}
 	for i, id := range req.IDs {
 		ch := byID[id]
 		settings, err := portableChannelSettings(ch.OtherSettings)
@@ -109,6 +118,7 @@ func ExportChannelConfig(c *gin.Context) {
 		entry := channelConfigEntry{
 			Name: ch.Name, Type: ch.Type, Key: ch.Key, Models: ch.Models, Group: ch.Group, Status: ch.Status,
 			BaseURL: ch.BaseURL, BaseURLs: ch.BaseURLs, OpenAIOrganization: ch.OpenAIOrganization, TestModel: ch.TestModel,
+			FallbackEnabled: ch.FallbackEnabled, FallbackBaseURL: ch.FallbackBaseURL,
 			Priority: ch.Priority, Weight: ch.Weight, AutoBan: ch.AutoBan, Tag: ch.Tag, Remark: ch.Remark,
 			ModelMapping: ch.ModelMapping, StatusCodeMapping: ch.StatusCodeMapping, ParamOverride: ch.ParamOverride,
 			HeaderOverride: ch.HeaderOverride, Other: ch.Other, Setting: ch.Setting, Settings: settings,
@@ -135,7 +145,7 @@ func ExportChannelConfig(c *gin.Context) {
 	common.ApiSuccess(c, json.RawMessage(data))
 }
 
-func (entry *channelConfigEntry) newChannel() (*model.Channel, error) {
+func (entry *channelImportEntry) newChannel() (*model.Channel, error) {
 	if _, ok := constant.ChannelTypeNames[entry.Type]; !ok || entry.Type == constant.ChannelTypeUnknown {
 		return nil, errors.New("type")
 	}
@@ -180,6 +190,7 @@ func (entry *channelConfigEntry) newChannel() (*model.Channel, error) {
 	ch := &model.Channel{
 		Name: entry.Name, Type: entry.Type, Key: entry.Key, Models: entry.Models, Group: entry.Group, Status: entry.Status,
 		OpenAIOrganization: entry.OpenAIOrganization, TestModel: entry.TestModel,
+		FallbackEnabled: entry.FallbackEnabled, FallbackBaseURL: entry.FallbackBaseURL, FallbackKey: entry.FallbackKey,
 		Priority: entry.Priority, Weight: entry.Weight, AutoBan: entry.AutoBan, Tag: entry.Tag, Remark: entry.Remark,
 		ModelMapping: entry.ModelMapping, StatusCodeMapping: entry.StatusCodeMapping, ParamOverride: entry.ParamOverride,
 		HeaderOverride: entry.HeaderOverride, Other: entry.Other, Setting: entry.Setting, OtherSettings: settings,
@@ -216,7 +227,7 @@ func (entry *channelConfigEntry) newChannel() (*model.Channel, error) {
 }
 
 func ImportChannelConfig(c *gin.Context) {
-	var config channelConfig
+	var config channelConfig[channelImportEntry]
 	err := common.DecodeJsonStrict(http.MaxBytesReader(c.Writer, c.Request.Body, maxChannelConfigBytes), &config)
 	if common.IsRequestBodyTooLargeError(err) {
 		common.ApiErrorI18n(c, i18n.MsgChannelConfigTooLarge)

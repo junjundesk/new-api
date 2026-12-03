@@ -51,6 +51,18 @@ func TestAdaptorUsesExactRouteAndQueryAuth(t *testing.T) {
 	assert.Equal(t, "sk-test", parsedURL.Query().Get("api_key"))
 }
 
+func TestFallbackRebindsAbsoluteAdvancedRouteAndItsQueryCredential(t *testing.T) {
+	a := &Adaptor{}
+	info := advancedCustomRelayInfo(&dto.AdvancedCustomConfig{Routes: []dto.AdvancedCustomRoute{{
+		IncomingPath: "/v1/chat/completions", UpstreamPath: "https://primary.example/proxy/chat?version=1",
+		Auth: &dto.AdvancedCustomRouteAuth{Type: dto.AdvancedCustomAuthTypeQuery, Name: "api_key", Value: "{api_key}"},
+	}}})
+	info.UsingChannelFallback, info.ChannelBaseUrl, info.ApiKey = true, "https://backup.example/base", "backup-key"
+	requestURL, err := a.GetRequestURL(info)
+	require.NoError(t, err)
+	assert.Equal(t, "https://backup.example/base/proxy/chat?api_key=backup-key&version=1", requestURL)
+}
+
 func TestAdaptorJoinsUpstreamPathWithChannelBaseURL(t *testing.T) {
 	adaptor := &Adaptor{}
 	info := advancedCustomRelayInfo(&dto.AdvancedCustomConfig{

@@ -32,6 +32,8 @@ const (
 	ContextKeyChannelCreateTime        ContextKey = "channel_create_time"
 	ContextKeyChannelBaseUrl           ContextKey = "base_url"
 	ContextKeyChannelBaseURLOverride   ContextKey = "base_url_override"
+	ContextKeySelectedChannel          ContextKey = "selected_channel"
+	ContextKeyUsingChannelFallback     ContextKey = "using_channel_fallback"
 	ContextKeyChannelType              ContextKey = "channel_type"
 	ContextKeyChannelSetting           ContextKey = "channel_setting"
 	ContextKeyChannelOtherSetting      ContextKey = "channel_other_setting"

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -315,7 +316,6 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	if err != nil {
 		return nil, fmt.Errorf("get request url failed: %w", err)
 	}
-	logger.LogDebug(c, "fullRequestURL: %s", common.SanitizeURLForLog(fullRequestURL))
 	req, err := http.NewRequest(c.Request.Method, fullRequestURL, requestBody)
 	if err != nil {
 		return nil, fmt.Errorf("new request failed: %w", err)
@@ -345,7 +345,6 @@ func DoFormRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBod
 	if err != nil {
 		return nil, fmt.Errorf("get request url failed: %w", err)
 	}
-	logger.LogDebug(c, "fullRequestURL: %s", common.SanitizeURLForLog(fullRequestURL))
 	req, err := http.NewRequest(c.Request.Method, fullRequestURL, requestBody)
 	if err != nil {
 		return nil, fmt.Errorf("new request failed: %w", err)
@@ -490,7 +489,7 @@ func keepUpstreamRedirectResponse(_ *http.Request, _ []*http.Request) error {
 // maxRelayRedirects 是出站请求允许跟随的最大重定向跳数。
 const maxRelayRedirects = 3
 
-// relayCheckRedirect 只跟随同一 host（含端口）的重定向，最多 maxRelayRedirects 跳，
+// relayCheckRedirect 只跟随同一源（协议、host 及端口）的重定向，最多 maxRelayRedirects 跳，
 // 跨 host 或超出跳数时返回最后一跳的 3xx 响应。
 //
 // net/http 对 301/302/303 会把非 GET/HEAD 请求降级为 GET 并丢弃 body；
@@ -505,7 +504,7 @@ func relayCheckRedirect(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
 	prev := via[len(via)-1]
-	if prev == nil || prev.URL == nil || !strings.EqualFold(prev.URL.Host, req.URL.Host) {
+	if prev == nil || !service.SameHTTPOrigin(prev.URL, req.URL) {
 		return http.ErrUseLastResponse
 	}
 	if req.Method != prev.Method {
@@ -552,6 +551,18 @@ func (b *cancelOnCloseBody) Close() error {
 }
 
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
+	if info.UsingChannelFallback {
+		// An adaptor with a fixed/absolute route must never send the fallback
+		// credential to its original host instead of the configured endpoint.
+		base, err := url.Parse(info.ChannelBaseUrl)
+		if err != nil || !service.SameHTTPOrigin(base, req.URL) {
+			return nil, errors.New("provider request does not target the configured fallback API address")
+		}
+		// A custom adaptor may put the fallback key in an arbitrary query field.
+		logger.LogDebug(c, "fallback request host: %s", req.URL.Host)
+	} else if common2.DebugEnabled {
+		logger.LogDebug(c, "fullRequestURL: %s", common.SanitizeURLForLog(req.URL.String()))
+	}
 	client, err := service.GetHttpClientWithProxySettings(info.ChannelSetting.Proxy, info.ChannelSetting)
 	if err != nil {
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)
@@ -610,12 +621,22 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		req = timing.TraceDispatch(req)
 	}
 	resp, err := relayClient.Do(req)
+	if resp != nil && info.UpstreamStatusCode == 0 {
+		info.UpstreamStatusCode = resp.StatusCode
+	}
 	if timing != nil && resp != nil {
 		timing.ResponseHeaders()
 	}
 	if err != nil {
 		if timeoutCancel != nil {
 			timeoutCancel()
+		}
+		if info.UsingChannelFallback {
+			// url.Error.Error includes the entire request URL, including credentials.
+			var requestErr *url.Error
+			if errors.As(err, &requestErr) {
+				err = requestErr.Err
+			}
 		}
 		logger.LogError(c, "do request failed: "+err.Error())
 		// 非流式整体超时按网关超时处理，并保留 channel: 前缀以便上层换渠道重试。

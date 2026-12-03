@@ -418,6 +418,9 @@ func buildRouteURL(route dto.AdvancedCustomRoute, converter string, info *relayc
 			parsedURL.Scheme = "ws"
 		}
 	}
+	if info != nil && info.UsingChannelFallback && route.Auth != nil && strings.TrimSpace(route.Auth.Type) != dto.AdvancedCustomAuthTypeNone && !strings.Contains(route.Auth.Value, "{api_key}") {
+		return "", errors.New("fallback route authentication requires an {api_key} template")
+	}
 	if route.Auth != nil && strings.TrimSpace(route.Auth.Type) == dto.AdvancedCustomAuthTypeQuery {
 		query := parsedURL.Query()
 		query.Set(strings.TrimSpace(route.Auth.Name), applyAuthTemplate(route.Auth.Value, info.ApiKey))
@@ -446,6 +449,10 @@ func resolveUpstreamTargetURL(upstreamPath string, info *relaycommon.RelayInfo) 
 	}
 	if !strings.EqualFold(parsedURL.Scheme, "http") && !strings.EqualFold(parsedURL.Scheme, "https") {
 		return nil, errors.New("advanced custom upstream path must use http or https")
+	}
+	if info != nil && info.UsingChannelFallback {
+		// Retain the route path and query, never the primary route's authority.
+		return joinBaseURLAndUpstreamPath(info.ChannelBaseUrl, parsedURL.RequestURI())
 	}
 	return parsedURL, nil
 }

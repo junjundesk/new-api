@@ -27,14 +27,14 @@ import (
 type TaskAdaptor struct {
 	taskcommon.BaseBilling
 	ChannelType int
-	apiKey      string
-	baseURL     string
+	endpoint    model.TaskEndpoint
+	proxy       string
 }
 
 func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
 	a.ChannelType = info.ChannelType
-	a.baseURL = info.ChannelBaseUrl
-	a.apiKey = info.ApiKey
+	a.endpoint = model.TaskEndpoint{BaseURL: info.ChannelBaseUrl, Key: info.ApiKey, Fallback: info.UsingChannelFallback}
+	a.proxy = info.ChannelSetting.Proxy
 }
 
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) (taskErr *taskdto.TaskError) {
@@ -42,13 +42,13 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 }
 
 func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, error) {
-	return fmt.Sprintf("%s%s", a.baseURL, TextToVideoEndpoint), nil
+	return fmt.Sprintf("%s%s", a.endpoint.BaseURL, TextToVideoEndpoint), nil
 }
 
 func (a *TaskAdaptor) BuildRequestHeader(c *gin.Context, req *http.Request, info *relaycommon.RelayInfo) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+a.apiKey)
+	req.Header.Set("Authorization", "Bearer "+a.endpoint.Key)
 	return nil
 }
 
@@ -112,13 +112,13 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 	return hResp.TaskID, responseBody, nil
 }
 
-func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy string) (*http.Response, error) {
+func (a *TaskAdaptor) FetchTask(endpoint model.TaskEndpoint, body map[string]any, proxy string) (*http.Response, error) {
 	taskID, ok := body["task_id"].(string)
 	if !ok {
 		return nil, fmt.Errorf("invalid task_id")
 	}
 
-	uri := fmt.Sprintf("%s%s?task_id=%s", baseUrl, QueryTaskEndpoint, taskID)
+	uri := fmt.Sprintf("%s%s?task_id=%s", endpoint.BaseURL, QueryTaskEndpoint, taskID)
 
 	req, err := http.NewRequest(http.MethodGet, uri, nil)
 	if err != nil {
@@ -126,9 +126,9 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 	}
 
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Authorization", "Bearer "+endpoint.Key)
 
-	client, err := service.GetHttpClientWithProxy(proxy)
+	client, err := service.TaskPollingClient(proxy, endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)
 	}
@@ -247,11 +247,11 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(originTask *model.Task) ([]byte, erro
 }
 
 func (a *TaskAdaptor) buildVideoURL(_, fileID string) string {
-	if a.apiKey == "" || a.baseURL == "" {
+	if a.endpoint.Key == "" || a.endpoint.BaseURL == "" {
 		return ""
 	}
 
-	url := fmt.Sprintf("%s/v1/files/retrieve?file_id=%s", a.baseURL, fileID)
+	url := fmt.Sprintf("%s/v1/files/retrieve?file_id=%s", a.endpoint.BaseURL, fileID)
 
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -259,9 +259,13 @@ func (a *TaskAdaptor) buildVideoURL(_, fileID string) string {
 	}
 
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+a.apiKey)
+	req.Header.Set("Authorization", "Bearer "+a.endpoint.Key)
 
-	resp, err := service.GetHttpClient().Do(req)
+	client, err := service.TaskPollingClient(a.proxy, a.endpoint)
+	if err != nil {
+		return ""
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return ""
 	}

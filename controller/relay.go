@@ -130,6 +130,32 @@ func runRelayAttempt(c *gin.Context, relayFormat types.RelayFormat, relayInfo *r
 		return relayAttemptResult{channel: channel, err: billingErr}
 	}
 
+	// Rebuild the provider request (including signatures, converted bodies and
+	// multipart boundaries), but keep the channel selection and reservation.
+	isStream, requestPath, modelName := relayInfo.IsStream, relayInfo.RequestURLPath, relayInfo.OriginModelName
+	contentType := c.Request.Header.Get("Content-Type")
+	result = dispatchRelayRequest(c, relayFormat, relayInfo, channel)
+	if result.err == nil || !result.channelFailure {
+		return result
+	}
+	baseURL, key, enabled := channel.GetFallbackEndpoint()
+	if !enabled || types.IsSkipRetryError(service.NormalizeViolationFeeError(result.err)) || !relayInfo.TryChannelFallback(c, baseURL, key) {
+		return result
+	}
+	logger.LogWarn(c, fmt.Sprintf("渠道 #%d 主上游返回 HTTP %d，使用渠道兜底地址重试", channel.Id, relayInfo.UpstreamStatusCode))
+	service.ReportBaseURLFailure(channel.Id, relayInfo.ChannelBaseUrl)
+	relayInfo.IsStream, relayInfo.RequestURLPath, relayInfo.OriginModelName = isStream, requestPath, modelName
+	relayInfo.LastError = result.err
+	relayInfo.RetryIndex++
+	relayInfo.RequestConversionChain = []types.RelayFormat{relayFormat}
+	relayInfo.FinalRequestRelayFormat = ""
+	if contentType != "" {
+		c.Request.Header.Set("Content-Type", contentType)
+	}
+	return dispatchRelayRequest(c, relayFormat, relayInfo, channel)
+}
+
+func dispatchRelayRequest(c *gin.Context, relayFormat types.RelayFormat, relayInfo *relaycommon.RelayInfo, channel *model.Channel) relayAttemptResult {
 	bodyStorage, bodyErr := common.GetBodyStorage(c)
 	if bodyErr != nil {
 		// Ensure consistent 413 for oversized bodies even when error occurs later (e.g., retry path)
@@ -314,7 +340,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			// defers run after a successful streamed retry.
 			newAPIError = nil
 			relayInfo.LastError = nil
-			if ttfb := relayInfo.FirstResponseTime.Sub(attemptStart); ttfb > 0 {
+			if ttfb := relayInfo.FirstResponseTime.Sub(attemptStart); ttfb > 0 && !relayInfo.UsingChannelFallback {
 				service.ReportBaseURLSuccess(relayInfo.ChannelId, relayInfo.ChannelBaseUrl, ttfb)
 			}
 			return
@@ -476,6 +502,9 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		if limitErr := service.ActivityLimitGuard(c, ""); limitErr != nil {
 			return nil, activityLimitToAPIError(limitErr)
 		}
+		if selected, ok := common.GetContextKeyType[*model.Channel](c, constant.ContextKeySelectedChannel); ok && selected != nil {
+			return selected, nil
+		}
 		return &model.Channel{
 			Id:      c.GetInt("channel_id"),
 			Type:    c.GetInt("channel_type"),
@@ -565,7 +594,7 @@ func relayAttemptProducedOutput(c *gin.Context, info *relaycommon.RelayInfo) boo
 // tryFailoverChannelBaseURL 在同一渠道内切换到下一个可用 API 地址重试。
 // 只有渠道级错误才换地址；换地址后由分发器读取地址覆盖键，下一次尝试直接使用。
 func tryFailoverChannelBaseURL(c *gin.Context, relayInfo *relaycommon.RelayInfo, channel *model.Channel, newAPIError *types.NewAPIError, retryParam *service.RetryParam) bool {
-	if newAPIError == nil || !types.IsChannelError(newAPIError) {
+	if newAPIError == nil || !types.IsChannelError(newAPIError) || relayInfo.UsingChannelFallback {
 		return false
 	}
 	current := relayInfo.ChannelBaseUrl
@@ -606,7 +635,9 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 	logger.LogError(c, fmt.Sprintf("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.Error())))
 	// 不要使用context获取渠道信息，异步处理时可能会出现渠道信息不一致的情况
 	// do not use context to get channel info, there may be inconsistent channel info when processing asynchronously
-	if service.ShouldDisableChannel(err) && channelError.AutoBan {
+	usingFallback := common.GetContextKeyBool(c, constant.ContextKeyUsingChannelFallback)
+	// A bad backup credential is not a bad primary key (or key-pool member).
+	if !usingFallback && service.ShouldDisableChannel(err) && channelError.AutoBan {
 		gopool.Go(func() {
 			service.DisableChannel(channelError, err.ErrorWithStatusCode())
 		})
@@ -632,6 +663,9 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		other["channel_type"] = c.GetInt("channel_type")
 		adminInfo := make(map[string]interface{})
 		adminInfo["use_channel"] = c.GetStringSlice("use_channel")
+		if usingFallback {
+			adminInfo["channel_endpoint_fallback"] = true
+		}
 		isMultiKey := common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey)
 		if isMultiKey {
 			adminInfo["is_multi_key"] = true
@@ -770,13 +804,13 @@ func RelayTask(c *gin.Context) {
 		return
 	}
 
-	if taskErr := relay.ResolveOriginTask(c, relayInfo); taskErr != nil {
+	originEndpoint, taskErr := relay.ResolveOriginTask(c, relayInfo)
+	if taskErr != nil {
 		respondTaskError(c, taskErr)
 		return
 	}
 
 	var result *relay.TaskSubmitResult
-	var taskErr *taskdto.TaskError
 	defer func() {
 		if taskErr != nil && relayInfo.Billing != nil {
 			relayInfo.Billing.Refund(c)
@@ -800,6 +834,9 @@ func RelayTask(c *gin.Context) {
 			if setupErr := middleware.SetupContextForSelectedChannel(c, channel, relayInfo.OriginModelName); setupErr != nil {
 				taskErr = service.TaskErrorWrapperLocal(setupErr.Err, "setup_locked_channel_failed", http.StatusInternalServerError)
 				break
+			}
+			if originEndpoint != nil {
+				relaycommon.UseChannelFallback(c, originEndpoint.BaseURL, originEndpoint.Key)
 			}
 			// 任务提交是 HTTP 期请求：并发槽只在本次 HTTP 请求期间持有，
 			// 请求结束即释放，异步任务执行不再占用活动并发额度。
@@ -829,37 +866,34 @@ func RelayTask(c *gin.Context) {
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
 
-		result, taskErr = relay.RelayTaskSubmit(c, relayInfo)
+		result, taskErr = relay.RelayTaskSubmit(c, relayInfo, channel)
 		if taskErr == nil {
 			break
 		}
 
-		if !taskErr.LocalError {
-			// 与同步请求一致：这次失败之后还会继续尝试（候选回退或渠道级重试）
-			// 时，错误日志仅管理员可见，用户侧只保留最终结果。
-			apiErr := types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode)
-			failoverToNextCandidate := helper.ShouldFailoverToNextModelCandidate(c, relayInfo, apiErr)
-			continueAfterThisAttempt := failoverToNextCandidate
-			if !continueAfterThisAttempt && retryParam.GetRetry() < retryLimit {
-				continueAfterThisAttempt = shouldRetryTaskRelay(c, channel.Id, taskErr, retryLimit-retryParam.GetRetry())
-			}
+		if taskErr.LocalError {
+			break
+		}
+		// Neither an ambiguous transport failure nor a malformed 2xx response is
+		// evidence a job was rejected. Don't replay via another model/channel.
+		canRetry := originEndpoint == nil && relayInfo.UpstreamStatusCode >= http.StatusMultipleChoices &&
+			!relayAttemptProducedOutput(c, relayInfo) && c.Request.Context().Err() == nil
+		apiErr := types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode)
+		failoverToNextCandidate := canRetry && helper.ShouldFailoverToNextModelCandidate(c, relayInfo, apiErr)
+		retryChannel := canRetry && shouldRetryTaskRelay(c, channel.Id, taskErr, retryLimit-retryParam.GetRetry())
+		processChannelError(c,
+			*types.NewChannelError(channel.Id, channel.Type, channel.Name, relayInfo.ChannelIsMultiKey,
+				common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()),
+			apiErr, failoverToNextCandidate || retryChannel)
 
-			processChannelError(c,
-				*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey,
-					common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()),
-				apiErr, continueAfterThisAttempt)
-
-			// 与同步请求一致：多候选模型映射时，先在同一渠道内换下一个候选模型。
-			if failoverToNextCandidate && helper.AdvanceModelCandidate(relayInfo) {
-				logger.LogInfo(c, fmt.Sprintf("模型映射候选失败，切换下一个候选模型（channel #%d）：%s -> %s", channel.Id, relayInfo.UpstreamModelName, helper.CurrentModelCandidate(relayInfo)))
-				retryParam.SetPinnedChannel(channel)
-				retryParam.ResetRetryNextTry()
-				continue
-			}
+		if failoverToNextCandidate && helper.AdvanceModelCandidate(relayInfo) {
+			logger.LogInfo(c, fmt.Sprintf("模型映射候选失败，切换下一个候选模型（channel #%d）：%s -> %s", channel.Id, relayInfo.UpstreamModelName, helper.CurrentModelCandidate(relayInfo)))
+			retryParam.SetPinnedChannel(channel)
+			retryParam.ResetRetryNextTry()
+			continue
 		}
 		retryParam.ClearPinnedChannel()
-
-		if !shouldRetryTaskRelay(c, channel.Id, taskErr, retryLimit-retryParam.GetRetry()) {
+		if !retryChannel {
 			break
 		}
 	}
@@ -904,7 +938,7 @@ func RelayTask(c *gin.Context) {
 		}
 	}
 
-	if taskErr != nil {
+	if taskErr != nil && !c.Writer.Written() {
 		respondTaskError(c, taskErr)
 	}
 }

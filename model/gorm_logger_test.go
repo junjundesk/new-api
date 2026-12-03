@@ -93,6 +93,29 @@ func TestPlaintextExternalKeyIssuanceKeepsKeyOutOfDebugSQL(t *testing.T) {
 	assert.NotContains(t, trace.String(), secret)
 }
 
+func TestTaskFallbackCredentialStaysOutOfSQLTraces(t *testing.T) {
+	previousDB, debug := DB, common.DebugEnabled
+	t.Cleanup(func() { DB, common.DebugEnabled = previousDB, debug })
+	common.DebugEnabled = true
+	var trace bytes.Buffer
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: newGormLogger(&trace)})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pool.Close() })
+	require.NoError(t, db.AutoMigrate(&Task{}))
+	DB = db.Debug()
+	task := Task{Status: TaskStatusSubmitted, PrivateData: TaskPrivateData{FallbackBaseURL: "https://backup.example", Key: "task-private-credential"}}
+	require.NoError(t, task.Insert())
+	require.NoError(t, task.Update())
+	task.Status = TaskStatusSuccess
+	won, err := task.UpdateWithStatus(TaskStatusSubmitted)
+	require.NoError(t, err)
+	assert.True(t, won)
+	assert.Contains(t, trace.String(), "UPDATE")
+	assert.NotContains(t, trace.String(), task.PrivateData.Key)
+}
+
 // 保护契约:经 gorm 真实链路,错误日志同时满足 SQL 参数化、驱动错误脱敏、
 // 调用点归因到业务代码;DEBUG=true 恢复参数值与错误原文。
 func TestGormLoggerEndToEndSanitizedOutput(t *testing.T) {

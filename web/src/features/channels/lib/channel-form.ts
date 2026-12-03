@@ -27,7 +27,7 @@ import {
   MODEL_FETCHABLE_TYPES,
   OPENAI_FIELD_PASSTHROUGH_TYPES,
 } from '../constants'
-import type { Channel } from '../types'
+import type { AddChannelRequest, Channel, ChannelWritePayload } from '../types'
 import {
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   advancedCustomConfigUsesRelativeUpstreamPath,
@@ -189,6 +189,41 @@ function isVertexJsonKey(value: string | undefined): boolean {
   }
 }
 
+function fallbackCredentialError(data: ChannelFormValues): string | undefined {
+  const key = data.fallback_key.trim()
+  if (!key) return undefined // A blank field keeps a stored credential; first enable is checked separately.
+  if (data.type === 57) {
+    return isCodexCredential(key)
+      ? undefined
+      : 'Codex credential must be a JSON object with access_token and account_id'
+  }
+  let object: unknown
+  if (key.startsWith('{')) {
+    try {
+      object = JSON.parse(key)
+    } catch {
+      return 'Enter a single provider credential, not a key list.'
+    }
+    if (!isJsonObjectValue(object) || !Object.keys(object).length) {
+      return 'Enter a single provider credential, not a key list.'
+    }
+  } else if (key.startsWith('[') || /\p{Cc}/u.test(key)) {
+    return 'Enter a single provider credential, not a key list.'
+  }
+  if (data.type !== 41) return undefined
+  if (data.vertex_key_type === 'api_key') {
+    return object ? 'Enter API key for this channel' : undefined
+  }
+  if (
+    !isJsonObjectValue(object) ||
+    !['project_id', 'client_email', 'private_key'].every(
+      (field) => typeof object[field] === 'string' && object[field].trim()
+    )
+  ) {
+    return 'The service account JSON must include project_id, client_email, and private_key.'
+  }
+}
+
 function addRequiredIssue(
   ctx: z.RefinementCtx,
   path: string,
@@ -240,12 +275,15 @@ export const modelGroupRatioRowsSchema = z
     })
   })
 
-export const channelFormSchema = z
+const channelFormFields = z
   .object({
     name: z.string().min(1, ERROR_MESSAGES.REQUIRED_NAME),
     type: z.number().min(0, ERROR_MESSAGES.REQUIRED_TYPE),
     base_url: z.string().optional(),
     base_urls: z.array(z.string()).optional(),
+    fallback_enabled: z.boolean(),
+    fallback_base_url: z.string(),
+    fallback_key: z.string(),
     key: z.string(),
     openai_organization: z.string().optional(),
     models: z.string().min(1, ERROR_MESSAGES.REQUIRED_MODELS),
@@ -340,6 +378,25 @@ export const channelFormSchema = z
         'base_urls',
         'Please enter a valid http/https absolute URL'
       )
+    }
+    if (data.fallback_enabled) {
+      if (!supportsChannelFallback(data.type)) {
+        addRequiredIssue(
+          ctx,
+          'fallback_enabled',
+          'Turn off fallback for this channel type.'
+        )
+      } else {
+        if (!isValidFallbackBaseUrl(data.fallback_base_url)) {
+          addRequiredIssue(
+            ctx,
+            'fallback_base_url',
+            'Enter an absolute HTTP(S) URL without credentials, a query, or a fragment.'
+          )
+        }
+        const error = fallbackCredentialError(data)
+        if (error) addRequiredIssue(ctx, 'fallback_key', error)
+      }
     }
     if ((data.base_urls ?? []).length > MAX_BASE_URLS) {
       addRequiredIssue(
@@ -460,7 +517,41 @@ export const channelFormSchema = z
     }
   })
 
-export type ChannelFormValues = z.infer<typeof channelFormSchema>
+export type ChannelFormValues = z.infer<typeof channelFormFields>
+
+type CredentialFormat = Pick<
+  ChannelFormValues,
+  'type' | 'vertex_key_type' | 'aws_key_type'
+>
+type SavedFallbackFormat = CredentialFormat &
+  Pick<ChannelFormValues, 'fallback_enabled'>
+
+export function canKeepFallbackCredential(
+  saved: SavedFallbackFormat | undefined,
+  current: CredentialFormat
+): boolean {
+  if (!saved?.fallback_enabled || saved.type !== current.type) return false
+  if (current.type === 41) {
+    return saved.vertex_key_type === current.vertex_key_type
+  }
+  if (current.type === 33) {
+    return saved.aws_key_type === current.aws_key_type
+  }
+  return true
+}
+
+export function createChannelFormSchema(saved?: SavedFallbackFormat) {
+  return channelFormFields.refine(
+    (data) =>
+      !data.fallback_enabled ||
+      !supportsChannelFallback(data.type) ||
+      Boolean(data.fallback_key.trim()) ||
+      canKeepFallbackCredential(saved, data),
+    { path: ['fallback_key'], message: 'Enter a fallback credential' }
+  )
+}
+
+export const channelFormSchema = createChannelFormSchema()
 
 // ============================================================================
 // Default Form Values
@@ -471,6 +562,9 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   type: 1,
   base_url: '',
   base_urls: [],
+  fallback_enabled: false,
+  fallback_base_url: '',
+  fallback_key: '',
   key: '',
   openai_organization: '',
   models: '',
@@ -641,6 +735,11 @@ export function transformChannelToFormDefaults(
     type: channel.type,
     base_url: channel.base_url || '',
     base_urls: baseUrls,
+    fallback_enabled: channel.fallback_enabled === true,
+    fallback_base_url: channel.fallback_enabled
+      ? channel.fallback_base_url || ''
+      : '',
+    fallback_key: '',
     key: '', // Never populate key from backend for security
     openai_organization: channel.openai_organization || '',
     models: channel.models || '',
@@ -873,6 +972,31 @@ function normalizeBaseUrl(value: string | undefined): string {
     .replace(/\/+$/, '')
 }
 
+export function supportsChannelFallback(type: number): boolean {
+  // Legacy Midjourney integrations and Xunfei's proprietary WebSocket do not use the HTTP retry path.
+  return type !== 2 && type !== 5 && type !== 18
+}
+
+export function isValidFallbackBaseUrl(value: string): boolean {
+  const url = value.trim()
+  // A fallback URL is readable in channel details; credentials belong only in fallback_key.
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(url)?.[1]
+  if (
+    !authority ||
+    authority.includes('@') ||
+    authority.endsWith(':') ||
+    /[?#\\\s\p{Cc}]/u.test(url)
+  ) {
+    return false
+  }
+  try {
+    const parsed = new URL(url)
+    return Boolean(parsed.hostname) && parsed.port !== '0'
+  } catch {
+    return false
+  }
+}
+
 export const MAX_BASE_URLS = 16
 
 export function isValidBaseUrl(value: string): boolean {
@@ -900,21 +1024,48 @@ export function normalizeBaseUrls(values: string[] | undefined): string[] {
   return result
 }
 
+type SavedChannelFallback = Pick<
+  Channel,
+  'fallback_enabled' | 'fallback_base_url'
+>
+
+function channelFallbackPayload(
+  data: ChannelFormValues,
+  saved?: SavedChannelFallback
+): Pick<
+  ChannelWritePayload,
+  'fallback_enabled' | 'fallback_base_url' | 'fallback_key'
+> {
+  if (!data.fallback_enabled) {
+    return !saved || saved.fallback_enabled ? { fallback_enabled: false } : {}
+  }
+  const url = normalizeBaseUrl(data.fallback_base_url)
+  const key = data.fallback_key.trim()
+  // Send only the fields the editor actually changed; neither a partial edit
+  // nor a credential rotation should restore stale settings from the detail GET.
+  return {
+    ...(!saved?.fallback_enabled ? { fallback_enabled: true } : {}),
+    ...(!saved?.fallback_enabled ||
+    url !== normalizeBaseUrl(saved.fallback_base_url ?? '')
+      ? { fallback_base_url: url }
+      : {}),
+    ...(key ? { fallback_key: key } : {}),
+  }
+}
+
 /**
  * Transform form data to API payload for creating channel
  */
-export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
-  mode: 'single' | 'batch' | 'multi_to_single'
-  multi_key_mode?: 'random' | 'polling'
-  batch_add_set_key_prefix_2_name?: boolean
-  channel: Partial<Channel>
-} {
+export function transformFormDataToCreatePayload(
+  formData: ChannelFormValues
+): AddChannelRequest {
   const mode = formData.multi_key_mode || 'single'
   const baseUrls = normalizeBaseUrls(
     formData.base_urls?.length ? formData.base_urls : [formData.base_url || '']
   )
 
-  const channel: Partial<Channel> = {
+  const channel: ChannelWritePayload = {
+    ...channelFallbackPayload(formData),
     name: formData.name,
     type: formData.type,
     base_url: baseUrls[0] || null,
@@ -961,13 +1112,15 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
  */
 export function transformFormDataToUpdatePayload(
   formData: ChannelFormValues,
-  channelId: number
-): Partial<Channel> {
+  channelId: number,
+  savedFallback: SavedChannelFallback = {}
+): ChannelWritePayload {
   const baseUrls = normalizeBaseUrls(
     formData.base_urls?.length ? formData.base_urls : [formData.base_url || '']
   )
 
-  const payload: Partial<Channel> = {
+  const payload: ChannelWritePayload = {
+    ...channelFallbackPayload(formData, savedFallback),
     id: channelId,
     name: formData.name,
     type: formData.type,

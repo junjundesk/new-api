@@ -72,14 +72,17 @@ func channelHasSensitiveChanges(channel *PatchChannel, origin *model.Channel, re
 }
 
 // channelSensitiveFields lists the channel fields whose modification requires
-// ChannelSensitiveWrite. They are each checked individually in
-// channelHasSensitiveChanges with a precise old-vs-new comparison; this set is
-// used to exclude them from the fail-closed scan for unknown fields.
+// ChannelSensitiveWrite. UpdateChannel gates the explicit fallback patch;
+// channelHasSensitiveChanges compares other sensitive fields. This set
+// excludes classified fields from the fail-closed scan for unknown fields.
 var channelSensitiveFields = map[string]struct{}{
 	"type":                {},
 	"key":                 {},
 	"base_url":            {},
 	"base_urls":           {},
+	"fallback_enabled":    {},
+	"fallback_base_url":   {},
+	"fallback_key":        {},
 	"openai_organization": {},
 	"header_override":     {},
 	"param_override":      {},

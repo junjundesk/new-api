@@ -245,7 +245,7 @@ func TestNewAwsInvokeErrorSkipsRetryOnlyForClientCancellation(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			err := newAwsInvokeError(test.requestContext, test.err, "InvokeModel")
+			err := newAwsInvokeError(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}}, test.requestContext, test.err, "InvokeModel")
 			assert.Equal(t, test.wantSkipRetry, relaytypes.IsSkipRetryError(err))
 		})
 	}

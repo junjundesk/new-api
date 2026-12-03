@@ -30,12 +30,21 @@ type TaskSubmitResult struct {
 	//PerCallPrice   types.PriceData
 }
 
-// ResolveOriginTask 处理基于已有任务的提交（remix / continuation）：
-// 查找原始任务、从中提取模型名称、将渠道锁定到原始任务的渠道
-// （通过 info.LockedChannel，重试时复用同一渠道并轮换 key），
-// 以及提取 OtherRatios（时长、分辨率）。
-// 该函数在控制器的重试循环之前调用一次，其结果通过 info 字段和上下文持久化。
-func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError {
+// ResolveOriginTask locks a remix to its parent channel and inherits its pricing
+// ratios. A fallback parent also pins the endpoint and account for the child.
+func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) (*model.TaskEndpoint, *dto.TaskError) {
+	var sunoRequest *dto.SunoSubmitReq
+	if c.GetString("platform") == string(constant.TaskPlatformSuno) {
+		sunoRequest = new(dto.SunoSubmitReq)
+		if err := common.UnmarshalBodyReusable(c, sunoRequest); err != nil {
+			return nil, service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+		}
+		c.Set("task_request", sunoRequest)
+		if sunoRequest.ContinueClipId == "" || !strings.HasPrefix(sunoRequest.TaskID, "task_") {
+			return nil, nil // no gateway task to resolve; retain upstream passthrough
+		}
+		info.OriginTaskID = sunoRequest.TaskID
+	}
 	// 检测 remix action
 	path := c.Request.URL.Path
 	if strings.Contains(path, "/v1/videos/") && strings.HasSuffix(path, "/remix") {
@@ -46,23 +55,43 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 	if info.Action == constant.TaskActionRemix {
 		videoID := c.Param("video_id")
 		if strings.TrimSpace(videoID) == "" {
-			return service.TaskErrorWrapperLocal(fmt.Errorf("video_id is required"), "invalid_request", http.StatusBadRequest)
+			return nil, service.TaskErrorWrapperLocal(fmt.Errorf("video_id is required"), "invalid_request", http.StatusBadRequest)
 		}
 		info.OriginTaskID = videoID
 	}
 
 	if info.OriginTaskID == "" {
-		return nil
+		return nil, nil
 	}
 
-	// 查找原始任务
 	originTask, exist, err := model.GetByTaskId(info.UserId, info.OriginTaskID)
 	if err != nil {
-		return service.TaskErrorWrapper(err, "get_origin_task_failed", http.StatusInternalServerError)
+		return nil, service.TaskErrorWrapper(err, "get_origin_task_failed", http.StatusInternalServerError)
+	}
+	if sunoRequest != nil {
+		if !exist || originTask.PrivateData.FallbackBaseURL == "" {
+			info.OriginTaskID = ""
+			return nil, nil // keep existing main-only Suno passthrough
+		}
+		if originTask.Platform != constant.TaskPlatformSuno {
+			return nil, service.TaskErrorWrapperLocal(errors.New("not a Suno task"), "invalid_origin", http.StatusBadRequest)
+		}
+		if originTask.ChannelId != c.GetInt("channel_id") {
+			_, specific := common.GetContextKey(c, constant.ContextKeyTokenSpecificChannelId)
+			group := common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
+			if group == "" {
+				group = info.UsingGroup
+			}
+			if specific || common.GetContextKeyInt(c, constant.ContextKeyExternalKeyID) != 0 || !model.IsChannelEnabledForGroupModelOrMapping(group, info.OriginModelName, originTask.ChannelId) {
+				return nil, service.TaskErrorWrapperLocal(errors.New("origin channel is not available for this request"), "invalid_origin_channel", http.StatusForbidden)
+			}
+		}
+		sunoRequest.TaskID = originTask.GetUpstreamTaskID()
 	}
 	if !exist {
-		return service.TaskErrorWrapperLocal(errors.New("task_origin_not_exist"), "task_not_exist", http.StatusBadRequest)
+		return nil, service.TaskErrorWrapperLocal(errors.New("task_origin_not_exist"), "task_not_exist", http.StatusBadRequest)
 	}
+	info.OriginTaskID = originTask.GetUpstreamTaskID()
 
 	// 从原始任务推导模型名称
 	if info.OriginModelName == "" {
@@ -82,10 +111,10 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 	// 锁定到原始任务的渠道（重试时复用同一渠道，轮换 key）
 	ch, err := model.GetChannelById(originTask.ChannelId, true)
 	if err != nil {
-		return service.TaskErrorWrapperLocal(err, "channel_not_found", http.StatusBadRequest)
+		return nil, service.TaskErrorWrapperLocal(err, "channel_not_found", http.StatusBadRequest)
 	}
 	if ch.Status != common.ChannelStatusEnabled {
-		return service.TaskErrorWrapperLocal(errors.New("the channel of the origin task is disabled"), "task_channel_disable", http.StatusBadRequest)
+		return nil, service.TaskErrorWrapperLocal(errors.New("the channel of the origin task is disabled"), "task_channel_disable", http.StatusBadRequest)
 	}
 	info.LockedChannel = ch
 
@@ -118,7 +147,15 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 		}
 	}
 
-	return nil
+	if originTask.PrivateData.FallbackBaseURL != "" {
+		endpoint := originTask.UpstreamEndpoint(ch)
+		// ch is a fresh DB snapshot. Setting up the locked channel must not
+		// rotate or require an enabled primary key to reach a fallback parent.
+		ch.Key, ch.BaseURL, ch.BaseURLs = endpoint.Key, &endpoint.BaseURL, nil
+		ch.ChannelInfo.IsMultiKey = false
+		return &endpoint, nil
+	}
+	return nil, nil
 }
 
 // RelayTaskSubmit 完成 task 提交的全部流程（每次尝试调用一次）：
@@ -126,7 +163,7 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 // 估算计费(EstimateBilling) → 计算价格 → 预扣费（仅首次）→
 // 构建/发送/解析上游请求 → 提交后计费调整(AdjustBillingOnSubmit)。
 // 控制器负责 defer Refund 和成功后 Settle。
-func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitResult, *dto.TaskError) {
+func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo, selected *model.Channel) (*TaskSubmitResult, *dto.TaskError) {
 	info.InitChannelMeta(c)
 
 	// 1. 确定 platform → 创建适配器 → 验证请求
@@ -196,21 +233,51 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		return nil, service.TaskErrorFromAPIError(apiErr)
 	}
 
-	// 8. 构建请求体
-	requestBody, err := adaptor.BuildRequestBody(c, info)
-	if err != nil {
-		return nil, service.TaskErrorWrapper(err, "build_request_failed", http.StatusInternalServerError)
+	// Replay only the outbound portion; validation, mapping and billing stand.
+	request, _ := c.Get("task_request")
+	suno, _ := request.(*dto.SunoSubmitReq)
+	allowFallback := info.OriginTaskID == "" && (suno == nil || suno.ContinueClipId == "")
+	clientContentType := c.GetHeader("Content-Type")
+	if strings.HasPrefix(clientContentType, "multipart/") {
+		defer c.Request.Header.Set("Content-Type", clientContentType)
 	}
-
-	// 9. 发送请求
-	resp, err := adaptor.DoRequest(c, info, requestBody)
-	if err != nil {
-		return nil, service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError)
+	var resp *http.Response
+	for {
+		requestBody, err := adaptor.BuildRequestBody(c, info)
+		if err != nil {
+			return nil, service.TaskErrorWrapperLocal(err, "build_request_failed", http.StatusInternalServerError)
+		}
+		resp, err = adaptor.DoRequest(c, info, requestBody)
+		if err != nil {
+			return nil, service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError)
+		}
+		if resp == nil {
+			return nil, service.TaskErrorWrapper(errors.New("upstream returned no response"), "do_request_failed", http.StatusBadGateway)
+		}
+		info.UpstreamStatusCode = resp.StatusCode
+		if resp.StatusCode/100 == 2 {
+			break
+		}
+		baseURL, key, enabled := selected.GetFallbackEndpoint()
+		if !enabled || !allowFallback || !info.TryChannelFallback(c, baseURL, key) {
+			responseBody, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			return nil, service.TaskErrorWrapper(errors.New(string(responseBody)), "fail_to_fetch_task", resp.StatusCode)
+		}
+		resp.Body.Close()
+		upstreamModel, mapped := info.UpstreamModelName, info.IsModelMapped
+		info.InitChannelMeta(c)
+		info.UpstreamModelName, info.IsModelMapped = upstreamModel, mapped
+		adaptor = GetTaskAdaptor(platform) // do not retain primary signing credentials
+		adaptor.Init(info)
+		storage, err := common.GetBodyStorage(c)
+		if err != nil {
+			return nil, service.TaskErrorWrapperLocal(err, "read_request_body_failed", http.StatusBadRequest)
+		}
+		c.Request.Body = io.NopCloser(storage)
+		c.Request.Header.Set("Content-Type", clientContentType)
 	}
-	if resp != nil && resp.StatusCode != http.StatusOK {
-		responseBody, _ := io.ReadAll(resp.Body)
-		return nil, service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode)
-	}
+	defer resp.Body.Close()
 
 	// 10. 返回 OtherRatios 给下游（header 必须在 DoResponse 写 body 之前设置）
 	otherRatios := info.PriceData.OtherRatios()
@@ -220,17 +287,14 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	ratiosJSON, _ := common.Marshal(otherRatios)
 	c.Header("X-New-Api-Other-Ratios", string(ratiosJSON))
 
-	// 11. 解析响应
 	upstreamTaskID, taskData, taskErr := adaptor.DoResponse(c, resp, info)
 	if taskErr != nil {
 		return nil, taskErr
 	}
 
-	// 11. 提交后计费调整：让适配器根据上游实际返回调整 OtherRatios
 	finalQuota := info.PriceData.Quota
 	if adjustedRatios := adaptor.AdjustBillingOnSubmit(info, taskData); len(adjustedRatios) > 0 {
 		if adjustedQuota, ok := recalcQuotaFromRatios(info, adjustedRatios); ok {
-			// 基于调整后的 ratios 重新计算 quota
 			finalQuota = adjustedQuota
 			info.PriceData.ReplaceOtherRatios(adjustedRatios)
 			info.PriceData.Quota = finalQuota
@@ -422,17 +486,14 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 		return nil
 	}
 
-	baseURL := constant.ChannelBaseURLs[channelModel.Type]
-	if channelModel.GetBaseURL() != "" {
-		baseURL = channelModel.GetBaseURL()
-	}
+	endpoint := task.UpstreamEndpoint(channelModel)
 	proxy := channelModel.GetSetting().Proxy
 	adaptor := GetTaskAdaptor(constant.TaskPlatform(strconv.Itoa(channelModel.Type)))
 	if adaptor == nil {
 		return nil
 	}
 
-	resp, err := adaptor.FetchTask(baseURL, channelModel.Key, map[string]any{
+	resp, err := adaptor.FetchTask(endpoint, map[string]any{
 		"task_id": task.GetUpstreamTaskID(),
 		"action":  task.Action,
 	}, proxy)
@@ -440,6 +501,9 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 		return nil
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return nil
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil

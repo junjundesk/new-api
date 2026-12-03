@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	commonRelay "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"gorm.io/gorm"
 )
 
 type TaskStatus string
@@ -102,6 +103,9 @@ func (m Properties) Value() (driver.Value, error) {
 }
 
 type TaskPrivateData struct {
+	// Only set for submissions accepted at a fallback. Keep this URL and Key
+	// paired even if the operator later changes or removes the channel fallback.
+	FallbackBaseURL string                  `json:"fallback_base_url,omitempty"`
 	Key             string                  `json:"key,omitempty"`
 	UpstreamTaskID  string                  `json:"upstream_task_id,omitempty"` // 上游真实 task ID
 	ResultURL       string                  `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
@@ -129,6 +133,29 @@ type TaskBillingContext struct {
 	PerCallBilling    bool               `json:"per_call_billing,omitempty"`  // 按次计费：跳过轮询阶段的差额结算
 }
 
+// TaskEndpoint is an internal routing decision, never part of a task response.
+// A fallback credential must not be combined with the channel's current URL.
+type TaskEndpoint struct {
+	BaseURL  string
+	Key      string
+	Fallback bool
+}
+
+func (t *Task) UpstreamEndpoint(ch *Channel) TaskEndpoint {
+	if t.PrivateData.FallbackBaseURL != "" {
+		return TaskEndpoint{BaseURL: t.PrivateData.FallbackBaseURL, Key: t.PrivateData.Key, Fallback: true}
+	}
+	baseURL := ch.GetBaseURL()
+	if baseURL == "" {
+		baseURL = constant.ChannelBaseURLs[ch.Type]
+	}
+	key := t.PrivateData.Key
+	if key == "" {
+		key = ch.Key
+	}
+	return TaskEndpoint{BaseURL: baseURL, Key: key}
+}
+
 // GetUpstreamTaskID 获取上游真实 task ID（用于与 provider 通信）
 // 旧数据没有 UpstreamTaskID 时，TaskID 本身就是上游 ID
 func (t *Task) GetUpstreamTaskID() string {
@@ -154,11 +181,16 @@ func GenerateTaskID() string {
 }
 
 func (p *TaskPrivateData) Scan(val interface{}) error {
-	bytesValue, _ := val.([]byte)
-	if len(bytesValue) == 0 {
+	// A reused scan destination must not carry a prior task's endpoint or key.
+	*p = TaskPrivateData{}
+	data, _ := val.([]byte)
+	if s, ok := val.(string); ok {
+		data = []byte(s)
+	}
+	if len(data) == 0 {
 		return nil
 	}
-	return common.Unmarshal(bytesValue, p)
+	return common.Unmarshal(data, p)
 }
 
 func (p TaskPrivateData) Value() (driver.Value, error) {
@@ -185,8 +217,10 @@ func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) 
 	properties := Properties{}
 	privateData := TaskPrivateData{}
 	if relayInfo != nil && relayInfo.ChannelMeta != nil {
-		if relayInfo.ChannelMeta.ChannelType == constant.ChannelTypeGemini ||
-			relayInfo.ChannelMeta.ChannelType == constant.ChannelTypeVertexAi {
+		if relayInfo.UsingChannelFallback {
+			privateData.FallbackBaseURL = relayInfo.ChannelBaseUrl
+			privateData.Key = relayInfo.ApiKey
+		} else if relayInfo.ChannelType == constant.ChannelTypeGemini || relayInfo.ChannelType == constant.ChannelTypeVertexAi {
 			privateData.Key = relayInfo.ChannelMeta.ApiKey
 		}
 		if relayInfo.UpstreamModelName != "" {
@@ -370,10 +404,17 @@ func GetByTaskIds(userId int, taskIds []any) ([]*Task, error) {
 	return task, nil
 }
 
-func (Task *Task) Insert() error {
-	var err error
-	err = DB.Create(Task).Error
-	return err
+// Full-row writes include private_data. Never interpolate its provider
+// credential into an SQL trace, including during later polling updates.
+func (t *Task) writeDB() *gorm.DB {
+	if t.PrivateData.Key != "" {
+		return DB.Session(&gorm.Session{Logger: credentialWriteLogger{DB.Logger}})
+	}
+	return DB
+}
+
+func (t *Task) Insert() error {
+	return t.writeDB().Create(t).Error
 }
 
 type taskSnapshot struct {
@@ -408,10 +449,8 @@ func (t *Task) Snapshot() taskSnapshot {
 	}
 }
 
-func (Task *Task) Update() error {
-	var err error
-	err = DB.Save(Task).Error
-	return err
+func (t *Task) Update() error {
+	return t.writeDB().Save(t).Error
 }
 
 func (t *Task) UpdateQuota() error {
@@ -428,7 +467,7 @@ func (t *Task) UpdateQuota() error {
 // falls back to INSERT ON CONFLICT when the WHERE-guarded UPDATE matches
 // zero rows, which silently bypasses the CAS guard.
 func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
-	result := DB.Model(t).Where("status = ?", fromStatus).Select("*").Updates(t)
+	result := t.writeDB().Model(t).Where("status = ?", fromStatus).Select("*").Updates(t)
 	if result.Error != nil {
 		return false, result.Error
 	}

@@ -91,6 +91,9 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 
 	adminInfo := make(map[string]interface{})
 	adminInfo["use_channel"] = ctx.GetStringSlice("use_channel")
+	if relayInfo.UsingChannelFallback {
+		adminInfo["channel_endpoint_fallback"] = true
+	}
 	// 模型映射信息属于渠道配置细节，仅管理员可见：嵌套在 admin_info 下，
 	// 普通用户查询日志时整个 admin_info 会被剥离。
 	if relayInfo.IsModelMapped {

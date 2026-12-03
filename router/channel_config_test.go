@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -122,6 +123,54 @@ func TestChannelConfigRoundTripCreatesNewRoutableChannelsWithoutSourceHistory(t 
 	assert.Contains(t, audits[1].Other, "channel.import")
 	for _, log := range audits {
 		assert.NotContains(t, log.Other+log.Content, "fixture-")
+	}
+}
+
+func TestChannelConfigCopiesFallbackButRequiresNewImportCredential(t *testing.T) {
+	engine := newChannelConfigTestRouter(t)
+	source := model.Channel{Type: constant.ChannelTypeOpenAI, Name: "source", Group: "default", Models: "m", Key: "fixture-primary", FallbackEnabled: true, FallbackBaseURL: "https://backup.example/prefix", FallbackKey: "fixture-fallback"}
+	require.NoError(t, source.Insert())
+	ids, err := common.Marshal(gin.H{"ids": []int{source.Id}})
+	require.NoError(t, err)
+	response, exported := postChannelConfig(t, engine, "export", "config-root-pat", string(ids))
+	require.True(t, exported.Success, exported.Message)
+	assert.NotContains(t, response.Body.String(), source.FallbackKey)
+	var doc struct {
+		Version  int              `json:"version"`
+		Channels []map[string]any `json:"channels"`
+	}
+	require.NoError(t, common.Unmarshal(exported.Data, &doc))
+	require.Len(t, doc.Channels, 1)
+	assert.Equal(t, true, doc.Channels[0]["fallback_enabled"])
+	assert.Equal(t, source.FallbackBaseURL, doc.Channels[0]["fallback_base_url"])
+	assert.NotContains(t, doc.Channels[0], "fallback_key")
+
+	_, incomplete := postChannelConfig(t, engine, "import", "config-root-pat", string(exported.Data))
+	require.False(t, incomplete.Success, "a portable export must not silently import a broken or disabled fallback")
+	doc.Channels[0]["fallback_key"] = "fixture-destination"
+	complete, err := common.Marshal(doc)
+	require.NoError(t, err)
+	response, imported := postChannelConfig(t, engine, "import", "config-root-pat", string(complete))
+	require.True(t, imported.Success, imported.Message)
+	assert.NotContains(t, response.Body.String(), "fixture-destination")
+
+	response, copied := postChannelConfig(t, engine, "copy/"+strconv.Itoa(source.Id), "config-root-pat", "")
+	require.True(t, copied.Success, copied.Message)
+	assert.NotContains(t, response.Body.String(), source.FallbackKey)
+	var created []model.Channel
+	require.NoError(t, model.DB.Order("id").Find(&created).Error)
+	require.Len(t, created, 3)
+	assert.Equal(t, "fixture-destination", created[1].FallbackKey)
+	url, key, enabled := created[2].GetFallbackEndpoint()
+	assert.True(t, enabled)
+	assert.Equal(t, source.FallbackBaseURL, url)
+	assert.Equal(t, source.FallbackKey, key)
+	var audits []model.Log
+	require.NoError(t, model.LOG_DB.Find(&audits).Error)
+	require.NotEmpty(t, audits)
+	for _, row := range audits {
+		assert.NotContains(t, row.Content+row.Other, source.FallbackKey)
+		assert.NotContains(t, row.Content+row.Other, "fixture-destination")
 	}
 }
 

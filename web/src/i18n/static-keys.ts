@@ -19,6 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Enter a fallback credential',
+  'Enter an absolute HTTP(S) URL without credentials, a query, or a fragment.',
+  'Enter a single provider credential, not a key list.',
+  'The service account JSON must include project_id, client_email, and private_key.',
+  'Turn off fallback for this channel type.',
+  'Paste Codex OAuth JSON credential (access_token / refresh_token / account_id)',
   'Enter a valid published model name',
   'Each model can only have one billing ratio',
   'Billing ratio must be a number between 0 and 1000',

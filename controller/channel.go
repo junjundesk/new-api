@@ -138,7 +138,7 @@ func GetAllChannels(c *gin.Context) {
 			}
 			var tagChannels []*model.Channel
 			err := sortOptions.Apply(buildChannelListQuery(groupFilter, statusFilter, typeFilter).Where("tag = ?", *tag)).
-				Omit("key").
+				Omit("key", "fallback_key").
 				Find(&tagChannels).Error
 			if err != nil {
 				common.SysError("failed to get channels by tag: " + err.Error())
@@ -157,7 +157,7 @@ func GetAllChannels(c *gin.Context) {
 		err := sortOptions.Apply(buildChannelListQuery(groupFilter, statusFilter, typeFilter)).
 			Limit(pageInfo.GetPageSize()).
 			Offset(pageInfo.GetStartIdx()).
-			Omit("key").
+			Omit("key", "fallback_key").
 			Find(&channelData).Error
 		if err != nil {
 			common.SysError("failed to get channels: " + err.Error())
@@ -296,7 +296,7 @@ func SearchChannels(c *gin.Context) {
 			if tag != nil && *tag != "" {
 				var tagChannels []*model.Channel
 				err := sortOptions.Apply(buildChannelListQuery(group, -1, -1).Where("tag = ?", *tag)).
-					Omit("key").
+					Omit("key", "fallback_key").
 					Find(&tagChannels).Error
 				if err != nil {
 					c.JSON(http.StatusOK, gin.H{
@@ -533,6 +533,9 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 
 	// 如果是添加操作，检查 channel 和 key 是否为空
 	if isAdd {
+		if err := channel.NormalizeFallbackEndpoint(); err != nil {
+			return err
+		}
 		if channel.Key == "" {
 			return fmt.Errorf("channel cannot be empty")
 		}
@@ -625,11 +628,16 @@ func RefreshCodexChannelCredential(c *gin.Context) {
 	})
 }
 
+type addChannelInput struct {
+	model.Channel
+	SubmittedFallbackKey string `json:"fallback_key"`
+}
+
 type AddChannelRequest struct {
 	Mode                      string                `json:"mode"`
 	MultiKeyMode              constant.MultiKeyMode `json:"multi_key_mode"`
 	BatchAddSetKeyPrefix2Name bool                  `json:"batch_add_set_key_prefix_2_name"`
-	Channel                   *model.Channel        `json:"channel"`
+	Channel                   *addChannelInput      `json:"channel"`
 }
 
 func getVertexArrayKeys(keys string) ([]string, error) {
@@ -672,17 +680,17 @@ func AddChannel(c *gin.Context) {
 		return
 	}
 
-	// 使用统一的校验函数
-	if addChannelRequest.Channel != nil {
-		if err := applyChannelBaseURLs(addChannelRequest.Channel, addChannelRequest.Channel.BaseURLs, addChannelRequest.Channel.BaseURL); err != nil {
-			c.JSON(http.StatusOK, gin.H{
-				"success": false,
-				"message": err.Error(),
-			})
-			return
-		}
+	if addChannelRequest.Channel == nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
 	}
-	if err := validateChannel(addChannelRequest.Channel, true); err != nil {
+	channel := &addChannelRequest.Channel.Channel
+	channel.FallbackKey = addChannelRequest.Channel.SubmittedFallbackKey
+	if err := applyChannelBaseURLs(channel, channel.BaseURLs, channel.BaseURL); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := validateChannel(channel, true); err != nil {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": err.Error(),
@@ -749,7 +757,7 @@ func AddChannel(c *gin.Context) {
 		if key == "" {
 			continue
 		}
-		localChannel := addChannelRequest.Channel
+		localChannel := channel
 		localChannel.Key = key
 		if addChannelRequest.BatchAddSetKeyPrefix2Name && len(keys) > 1 {
 			keyPrefix := localChannel.Key
@@ -1045,6 +1053,34 @@ type PatchChannel struct {
 	KeyMode      *string `json:"key_mode"` // 多key模式下密钥覆盖或者追加
 }
 
+// Only forward an actual fallback change. In particular, a regular editor
+// can round-trip the public fields and a blank key without writing stale data.
+func (channel *PatchChannel) fallbackPatch(origin *model.Channel, fields map[string]any) *model.ChannelFallbackPatch {
+	var patch model.ChannelFallbackPatch
+	if _, ok := fields["fallback_enabled"]; ok {
+		patch.Enabled = &channel.FallbackEnabled
+		if !channel.FallbackEnabled {
+			if origin.FallbackEnabled || origin.FallbackBaseURL != "" || origin.FallbackKey != "" {
+				return &patch
+			}
+			return nil
+		}
+	}
+	if _, ok := fields["fallback_base_url"]; ok {
+		baseURL := strings.TrimRight(strings.TrimSpace(channel.FallbackBaseURL), "/")
+		if baseURL != origin.FallbackBaseURL {
+			patch.BaseURL = &baseURL
+		}
+	}
+	if _, ok := fields["fallback_key"]; ok {
+		patch.Key = strings.TrimSpace(channel.FallbackKey)
+	}
+	if patch.BaseURL != nil || patch.Key != "" || (patch.Enabled != nil && *patch.Enabled != origin.FallbackEnabled) {
+		return &patch
+	}
+	return nil
+}
+
 type ChannelStatusRequest struct {
 	Status int `json:"status"`
 }
@@ -1073,6 +1109,20 @@ func UpdateChannel(c *gin.Context) {
 	if _, ok := requestData["status"]; ok {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
+	}
+	for _, field := range []string{"fallback_enabled", "fallback_base_url", "fallback_key"} {
+		if value, present := requestData[field]; present && value == nil {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
+	}
+	if rawKey, present := requestData["fallback_key"]; present {
+		key, ok := rawKey.(string)
+		if !ok {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
+		channel.FallbackKey = key // model JSON deliberately excludes this field
 	}
 	clearChannelReadOnlyFields(&channel, requestData)
 	// 地址列表显式提交时规范化并校验；否则沿用原渠道配置。
@@ -1122,7 +1172,8 @@ func UpdateChannel(c *gin.Context) {
 		channel.BaseURL = originChannel.BaseURL
 	}
 
-	if channelHasSensitiveChanges(&channel, originChannel, requestData) &&
+	fallback := channel.fallbackPatch(originChannel, requestData)
+	if (fallback != nil || channelHasSensitiveChanges(&channel, originChannel, requestData)) &&
 		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite) {
 		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
 		return
@@ -1213,7 +1264,7 @@ func UpdateChannel(c *gin.Context) {
 			// 覆盖模式：直接使用新密钥（默认行为，不需要特殊处理）
 		}
 	}
-	err = channel.Update()
+	err = channel.UpdateWithFallback(fallback)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -1245,6 +1296,15 @@ func UpdateChannel(c *gin.Context) {
 	}
 	if channel.Key != "" && channel.Key != originChannel.Key {
 		changedFields = append(changedFields, "key")
+	}
+	if channel.FallbackEnabled != originChannel.FallbackEnabled {
+		changedFields = append(changedFields, "fallback_enabled")
+	}
+	if channel.FallbackBaseURL != originChannel.FallbackBaseURL {
+		changedFields = append(changedFields, "fallback_base_url")
+	}
+	if channel.FallbackKey != originChannel.FallbackKey {
+		changedFields = append(changedFields, "fallback_key")
 	}
 	recordManageAudit(c, "channel.update", map[string]interface{}{
 		"id":             channel.Id,

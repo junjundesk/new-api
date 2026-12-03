@@ -2,6 +2,8 @@ package controller
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -14,6 +16,108 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestChannelFallbackCRUDKeepsCredentialWriteOnly(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Log{}))
+	oldCache := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() { common.MemoryCacheEnabled = oldCache })
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		c.Set("id", 42)
+		c.Set("role", common.RoleAdminUser)
+		if c.GetHeader("Test-Role") == "root" {
+			c.Set("role", common.RoleRootUser)
+		}
+	})
+	engine.POST("/", AddChannel)
+	engine.PUT("/", UpdateChannel)
+	engine.GET("/", GetAllChannels)
+	engine.GET("/search", SearchChannels)
+	engine.GET("/:id", GetChannel)
+	const initial, rotated = "fixture-old-fallback-credential", "fixture-new-fallback-credential"
+	call := func(method, path, role string, payload any, success bool) json.RawMessage {
+		t.Helper()
+		data, err := common.Marshal(payload)
+		require.NoError(t, err)
+		req := httptest.NewRequest(method, path, bytes.NewReader(data))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Test-Role", role)
+		response := httptest.NewRecorder()
+		engine.ServeHTTP(response, req)
+		require.Equal(t, http.StatusOK, response.Code)
+		assert.NotContains(t, response.Body.String(), initial)
+		assert.NotContains(t, response.Body.String(), rotated)
+		var reply struct {
+			Success bool            `json:"success"`
+			Message string          `json:"message"`
+			Data    json.RawMessage `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &reply))
+		require.Equal(t, success, reply.Success, reply.Message)
+		assert.NotContains(t, string(reply.Data), `"fallback_key"`)
+		return reply.Data
+	}
+
+	const firstURL, secondURL = "https://first.example", "https://second.example/api"
+	input := gin.H{"name": "source", "type": 1, "group": "default", "models": "model-a", "tag": "fallback", "key": "primary-secret", "fallback_enabled": true, "fallback_base_url": firstURL + "/"}
+	add := gin.H{"mode": "single", "channel": input}
+	call(http.MethodPost, "/", "root", add, false)
+	input["fallback_key"] = initial
+	call(http.MethodPost, "/", "root", add, true)
+	var channels []model.Channel
+	require.NoError(t, db.Find(&channels).Error)
+	require.Len(t, channels, 1)
+	id := channels[0].Id
+	assert.Equal(t, initial, channels[0].FallbackKey)
+	for _, path := range []string{fmt.Sprintf("/%d", id), "/", "/?tag_mode=true", "/search?keyword=source", "/search?keyword=source&tag_mode=true"} {
+		data := call(http.MethodGet, path, "admin", nil, true)
+		assert.Contains(t, string(data), `"fallback_enabled":true`)
+		assert.Contains(t, string(data), firstURL)
+		assert.NotContains(t, string(data), "primary-secret")
+	}
+
+	// Permission to edit routing fields alone does not grant authority over
+	// fallback. Round-tripping the public state and a blank key remains allowed.
+	call(http.MethodPut, "/", "admin", gin.H{"id": id, "name": "renamed"}, true)
+	call(http.MethodPut, "/", "admin", gin.H{"id": id, "remark": "safe", "fallback_enabled": true, "fallback_base_url": firstURL, "fallback_key": ""}, true)
+	for _, change := range []gin.H{{"fallback_key": rotated}, {"fallback_key": initial}, {"fallback_base_url": secondURL}, {"fallback_enabled": false}} {
+		change["id"] = id
+		call(http.MethodPut, "/", "admin", change, false)
+	}
+	call(http.MethodPut, "/", "root", gin.H{"id": id, "fallback_base_url": secondURL, "fallback_key": ""}, true)
+	stored, err := model.GetChannelById(id, true)
+	require.NoError(t, err)
+	assert.Equal(t, secondURL, stored.FallbackBaseURL)
+	assert.Equal(t, initial, stored.FallbackKey)
+	assert.Equal(t, "renamed", stored.Name)
+	call(http.MethodPut, "/", "root", gin.H{"id": id, "fallback_key": rotated}, true)
+	call(http.MethodPut, "/", "root", gin.H{"id": id, "fallback_base_url": "", "name": "invalid edit"}, false)
+	call(http.MethodPut, "/", "root", gin.H{"id": id, "fallback_enabled": nil}, false)
+	call(http.MethodPut, "/", "root", gin.H{"id": id, "type": 14}, false) // no silent reuse across providers
+	stored, err = model.GetChannelById(id, true)
+	require.NoError(t, err)
+	assert.Equal(t, rotated, stored.FallbackKey)
+	assert.Equal(t, secondURL, stored.FallbackBaseURL)
+	assert.Equal(t, "renamed", stored.Name)
+
+	call(http.MethodPut, "/", "root", gin.H{"id": id, "fallback_enabled": false, "fallback_key": initial, "fallback_base_url": firstURL}, true)
+	call(http.MethodPut, "/", "root", gin.H{"id": id, "fallback_enabled": true, "fallback_base_url": secondURL}, false)
+	stored, err = model.GetChannelById(id, true)
+	require.NoError(t, err)
+	assert.False(t, stored.FallbackEnabled)
+	assert.Empty(t, stored.FallbackBaseURL)
+	assert.Empty(t, stored.FallbackKey)
+	assert.Equal(t, "primary-secret", stored.Key)
+
+	// Old rows have NULLs in the added columns. An edit response must still
+	// describe the saved state, not echo ignored inputs sent while disabled.
+	require.NoError(t, db.Table("channels").Where("id = ?", id).Updates(map[string]any{"fallback_enabled": nil, "fallback_base_url": nil, "fallback_key": nil}).Error)
+	data := call(http.MethodPut, "/", "admin", gin.H{"id": id, "fallback_enabled": false, "fallback_base_url": "https://admin:" + initial + "@ignored.example"}, true)
+	assert.Contains(t, string(data), `"fallback_enabled":false`)
+	assert.Contains(t, string(data), `"fallback_base_url":""`)
+}
 
 func TestChannelHasSensitiveChanges(t *testing.T) {
 	baseURL := "https://api.example.com"

@@ -28,6 +28,7 @@ import type {
   ChannelConfig,
   ChannelOpsResponse,
   ChannelTestResponse,
+  ChannelWritePayload,
   CopyChannelParams,
   CopyChannelResponse,
   FetchModelsResponse,
@@ -157,7 +158,7 @@ export async function importChannelConfig(
  */
 export async function updateChannel(
   id: number,
-  data: Partial<Channel>
+  data: ChannelWritePayload
 ): Promise<{ success: boolean; message?: string; data?: Channel }> {
   const res = await api.put(
     '/api/channel/',

@@ -216,7 +216,7 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 }
 
 // FetchTask fetch task status
-func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy string) (*http.Response, error) {
+func (a *TaskAdaptor) FetchTask(endpoint model.TaskEndpoint, body map[string]any, proxy string) (*http.Response, error) {
 	taskID, ok := body["task_id"].(string)
 	if !ok {
 		return nil, fmt.Errorf("invalid task_id")
@@ -226,9 +226,9 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 		return nil, fmt.Errorf("invalid action")
 	}
 	path := lo.Ternary(action == constant.TaskActionGenerate, "/v1/videos/image2video", "/v1/videos/text2video")
-	url := fmt.Sprintf("%s%s/%s", baseUrl, path, taskID)
-	if isNewAPIRelay(key) {
-		url = fmt.Sprintf("%s/kling%s/%s", baseUrl, path, taskID)
+	url := fmt.Sprintf("%s%s/%s", endpoint.BaseURL, path, taskID)
+	if isNewAPIRelay(endpoint.Key) {
+		url = fmt.Sprintf("%s/kling%s/%s", endpoint.BaseURL, path, taskID)
 	}
 
 	req, err := http.NewRequest(http.MethodGet, url, nil)
@@ -236,16 +236,16 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 		return nil, err
 	}
 
-	token, err := a.createJWTTokenWithKey(key)
+	token, err := a.createJWTTokenWithKey(endpoint.Key)
 	if err != nil {
-		token = key
+		token = endpoint.Key
 	}
 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("User-Agent", "kling-sdk/1.0")
 
-	client, err := service.GetHttpClientWithProxy(proxy)
+	client, err := service.TaskPollingClient(proxy, endpoint)
 	if err != nil {
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)
 	}

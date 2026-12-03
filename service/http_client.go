@@ -40,6 +40,46 @@ type proxyURLConfig struct {
 	cacheKey  string
 }
 
+// SameHTTPOrigin compares scheme, hostname and effective port, not a host suffix.
+func SameHTTPOrigin(a, b *url.URL) bool {
+	if a == nil || b == nil || a.Hostname() == "" || !strings.EqualFold(a.Scheme, b.Scheme) || !strings.EqualFold(a.Hostname(), b.Hostname()) {
+		return false
+	}
+	defaultPort := "443"
+	if strings.EqualFold(a.Scheme, "http") {
+		defaultPort = "80"
+	} else if !strings.EqualFold(a.Scheme, "https") {
+		return false
+	}
+	aPort, bPort := a.Port(), b.Port()
+	if aPort == "" {
+		aPort = defaultPort
+	}
+	if bPort == "" {
+		bPort = defaultPort
+	}
+	return aPort == bPort
+}
+
+// WithSameOriginRedirects confines credentials to the original endpoint without
+// mutating the shared client or bypassing its normal redirect checks.
+func WithSameOriginRedirects(client *http.Client) *http.Client {
+	scoped := *client
+	scoped.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) == 0 || !SameHTTPOrigin(via[0].URL, req.URL) {
+			return http.ErrUseLastResponse
+		}
+		if client.CheckRedirect != nil {
+			return client.CheckRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return fmt.Errorf("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &scoped
+}
+
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	urlStr := req.URL.String()
 	if err := validateURLWithCurrentFetchSetting(urlStr, true); err != nil {

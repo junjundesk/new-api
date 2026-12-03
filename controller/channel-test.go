@@ -36,9 +36,10 @@ import (
 )
 
 type testResult struct {
-	context     *gin.Context
-	localErr    error
-	newAPIError *types.NewAPIError
+	upstreamAttempt *relaycommon.RelayInfo
+	context         *gin.Context
+	localErr        error
+	newAPIError     *types.NewAPIError
 }
 
 func normalizeChannelTestEndpoint(channel *model.Channel, endpointType string) string {
@@ -80,7 +81,6 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tik := time.Now()
 	var unsupportedTestChannelTypes = []int{
 		constant.ChannelTypeMidjourney,
 		constant.ChannelTypeMidjourneyPlus,
@@ -239,6 +239,19 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		}
 	}
 
+	result := probeChannelEndpoint(c, w, channel, testModel, endpointType, relayFormat, isStream)
+	if result.upstreamAttempt == nil || types.IsSkipRetryError(service.NormalizeViolationFeeError(result.newAPIError)) {
+		return result
+	}
+	baseURL, key, enabled := channel.GetFallbackEndpoint()
+	if !enabled || !result.upstreamAttempt.TryChannelFallback(c, baseURL, key) {
+		return result
+	}
+	return probeChannelEndpoint(c, w, channel, testModel, endpointType, relayFormat, isStream)
+}
+
+func probeChannelEndpoint(c *gin.Context, w *httptest.ResponseRecorder, channel *model.Channel, testModel, endpointType string, relayFormat types.RelayFormat, isStream bool) testResult {
+	tik := time.Now()
 	request := buildTestRequest(testModel, endpointType, channel, isStream)
 
 	info, err := relaycommon.GenRelayInfo(c, relayFormat, request, nil)
@@ -441,9 +454,10 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	resp, err := adaptor.DoRequest(c, info, requestBody)
 	if err != nil {
 		return testResult{
-			context:     c,
-			localErr:    err,
-			newAPIError: types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError),
+			context:         c,
+			localErr:        err,
+			upstreamAttempt: info,
+			newAPIError:     types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError),
 		}
 	}
 	var httpResp *http.Response
@@ -462,18 +476,20 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 				err,
 			))
 			return testResult{
-				context:     c,
-				localErr:    err,
-				newAPIError: types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError),
+				context:         c,
+				localErr:        err,
+				upstreamAttempt: info,
+				newAPIError:     err,
 			}
 		}
 	}
 	usageA, respErr := adaptor.DoResponse(c, httpResp, info)
 	if respErr != nil {
 		return testResult{
-			context:     c,
-			localErr:    respErr,
-			newAPIError: respErr,
+			context:         c,
+			localErr:        respErr,
+			upstreamAttempt: info,
+			newAPIError:     respErr,
 		}
 	}
 	usage, usageErr := coerceTestUsage(usageA, isStream, info.GetEstimatePromptTokens())
@@ -507,7 +523,7 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	milliseconds := tok.Sub(tik).Milliseconds()
 	consumedTime := float64(milliseconds) / 1000.0
 	other := buildTestLogOther(c, info, priceData, usage, tieredResult)
-	model.RecordConsumeLog(c, testUserID, model.RecordConsumeLogParams{
+	model.RecordConsumeLog(c, c.GetInt("id"), model.RecordConsumeLogParams{
 		ChannelId:        channel.Id,
 		PromptTokens:     usage.PromptTokens,
 		CompletionTokens: usage.CompletionTokens,
@@ -992,14 +1008,15 @@ func performChannelTests(ctx context.Context, channels []*model.Channel, testUse
 			summary.Failed++
 		}
 
-		// disable channel
-		if allowDisable && isChannelEnabled && shouldBanChannel && channel.GetAutoBan() {
+		testedPrimary := result.context != nil && !common.GetContextKeyBool(result.context, constant.ContextKeyUsingChannelFallback)
+		// Never update a primary key's status from a different credential's probe.
+		if testedPrimary && allowDisable && isChannelEnabled && shouldBanChannel && channel.GetAutoBan() {
 			processChannelError(result.context, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(result.context, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, false)
 			summary.Disabled++
 		}
 
 		// enable channel
-		if result.localErr == nil && !isChannelEnabled && service.ShouldEnableChannel(newAPIError, channel.Status) {
+		if testedPrimary && result.localErr == nil && !isChannelEnabled && service.ShouldEnableChannel(newAPIError, channel.Status) {
 			service.EnableChannel(channel.Id, common.GetContextKeyString(result.context, constant.ContextKeyChannelKey), channel.Name)
 			summary.Enabled++
 		}

@@ -2,6 +2,7 @@ package vertex
 
 import (
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -38,12 +39,9 @@ var Cache = asynccache.NewAsyncCache(asynccache.Options{
 })
 
 func getAccessToken(a *Adaptor, info *relaycommon.RelayInfo) (string, error) {
-	var cacheKey string
-	if info.ChannelIsMultiKey {
-		cacheKey = fmt.Sprintf("access-token-%d-%d", info.ChannelId, info.ChannelMultiKeyIndex)
-	} else {
-		cacheKey = fmt.Sprintf("access-token-%d", info.ChannelId)
-	}
+	// Bind the token to the actual credential, not just the billing channel.
+	// The primary, its fallback and a rotated service account share a channel ID.
+	cacheKey := fmt.Sprintf("access-token-%d-%x", info.ChannelId, sha256.Sum256([]byte(info.ApiKey)))
 	val, err := Cache.Get(cacheKey)
 	if err == nil {
 		return val.(string), nil

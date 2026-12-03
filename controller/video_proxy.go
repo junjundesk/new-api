@@ -61,10 +61,7 @@ func VideoProxy(c *gin.Context) {
 		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to retrieve channel information")
 		return
 	}
-	baseURL := channel.GetBaseURL()
-	if baseURL == "" {
-		baseURL = "https://api.openai.com"
-	}
+	endpoint := task.UpstreamEndpoint(channel)
 
 	var videoURL string
 	proxy := channel.GetSetting().Proxy
@@ -91,19 +88,17 @@ func VideoProxy(c *gin.Context) {
 
 	switch channel.Type {
 	case constant.ChannelTypeGemini:
-		apiKey := task.PrivateData.Key
-		if apiKey == "" {
+		if task.PrivateData.Key == "" {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("Missing stored API key for Gemini task %s", taskID))
 			videoProxyError(c, http.StatusInternalServerError, "server_error", "API key not stored for task")
 			return
 		}
-		videoURL, err = getGeminiVideoURL(channel, task, apiKey)
+		videoURL, err = getGeminiVideoURL(channel, task, endpoint)
 		if err != nil {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to resolve Gemini video URL for task %s: %s", taskID, err.Error()))
 			videoProxyError(c, http.StatusBadGateway, "server_error", "Failed to resolve Gemini video URL")
 			return
 		}
-		req.Header.Set("x-goog-api-key", apiKey)
 	case constant.ChannelTypeVertexAi:
 		videoURL, err = getVertexVideoURL(channel, task)
 		if err != nil {
@@ -112,8 +107,8 @@ func VideoProxy(c *gin.Context) {
 			return
 		}
 	case constant.ChannelTypeOpenAI, constant.ChannelTypeSora:
-		videoURL = fmt.Sprintf("%s/v1/videos/%s/content", baseURL, task.GetUpstreamTaskID())
-		req.Header.Set("Authorization", "Bearer "+channel.Key)
+		videoURL = fmt.Sprintf("%s/v1/videos/%s/content", endpoint.BaseURL, url.PathEscape(task.GetUpstreamTaskID()))
+		req.Header.Set("Authorization", "Bearer "+endpoint.Key)
 	default:
 		// Video URL is stored in PrivateData.ResultURL (fallback to FailReason for old data)
 		videoURL = task.GetResultURL()
@@ -154,6 +149,35 @@ func VideoProxy(c *gin.Context) {
 		return
 	}
 
+	// Gemini may return an independently signed CDN URL. Only add our key to
+	// the provider origin, never to a result URL's query string or a CDN.
+	if channel.Type == constant.ChannelTypeGemini {
+		providerURL, _ := url.Parse(endpoint.BaseURL)
+		if service.SameHTTPOrigin(providerURL, req.URL) {
+			req.Header.Set("x-goog-api-key", endpoint.Key)
+		}
+	}
+	if req.Header.Get("Authorization") != "" || req.Header.Get("x-goog-api-key") != "" {
+		// Content GETs can legitimately redirect to a signed download. Follow it
+		// anonymously, retaining the original client's SSRF policy on every hop.
+		contentClient := *client
+		checkRedirect := client.CheckRedirect
+		contentClient.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+			if !service.SameHTTPOrigin(req.URL, next.URL) {
+				next.Header.Del("Authorization")
+				next.Header.Del("x-goog-api-key")
+				next.Header.Del("Referer")
+			}
+			if checkRedirect != nil {
+				return checkRedirect(next, via)
+			}
+			if len(via) >= 10 {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}
+		client = &contentClient
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to fetch video from %s: %s", videoURL, err.Error()))

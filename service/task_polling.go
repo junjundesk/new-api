@@ -27,11 +27,20 @@ import (
 // TaskPollingAdaptor 定义轮询所需的最小适配器接口，避免 service -> relay 的循环依赖
 type TaskPollingAdaptor interface {
 	Init(info *relaycommon.RelayInfo)
-	FetchTask(baseURL string, key string, body map[string]any, proxy string) (*http.Response, error)
+	FetchTask(endpoint model.TaskEndpoint, body map[string]any, proxy string) (*http.Response, error)
 	ParseTaskResult(body []byte) (*relaycommon.TaskInfo, error)
 	// AdjustBillingOnComplete 在任务到达终态（成功/失败）时由轮询循环调用。
 	// 返回正数触发差额结算（补扣/退还），返回 0 保持预扣费金额不变。
 	AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int
+}
+
+// TaskPollingClient never forwards a persisted fallback credential to a different origin.
+func TaskPollingClient(proxy string, endpoint model.TaskEndpoint) (*http.Client, error) {
+	client, err := GetHttpClientWithProxy(proxy)
+	if err == nil && endpoint.Fallback {
+		client = WithSameOriginRedirects(client)
+	}
+	return client, err
 }
 
 // GetTaskAdaptorFunc 由 main 包注入，用于获取指定平台的任务适配器。
@@ -137,8 +146,7 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 			continue
 		}
 		summary.PlatformsScanned++
-		taskChannelM := make(map[int][]string)
-		taskM := make(map[string]*model.Task)
+		tasksByChannel := make(map[int][]*model.Task)
 		nullTaskIds := make([]int64, 0)
 		for _, task := range tasks {
 			upstreamID := task.GetUpstreamTaskID()
@@ -147,8 +155,7 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 				nullTaskIds = append(nullTaskIds, task.ID)
 				continue
 			}
-			taskM[upstreamID] = task
-			taskChannelM[task.ChannelId] = append(taskChannelM[task.ChannelId], upstreamID)
+			tasksByChannel[task.ChannelId] = append(tasksByChannel[task.ChannelId], task)
 		}
 		if len(nullTaskIds) > 0 {
 			summary.NullTasksFailed += len(nullTaskIds)
@@ -162,11 +169,9 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 				logger.LogInfo(ctx, fmt.Sprintf("Fix null task_id task success: %v", nullTaskIds))
 			}
 		}
-		if len(taskChannelM) == 0 {
-			continue
+		if len(tasksByChannel) != 0 {
+			DispatchPlatformUpdate(ctx, platform, tasksByChannel)
 		}
-
-		DispatchPlatformUpdate(ctx, platform, taskChannelM, taskM)
 	}
 	if report != nil && ctx.Err() == nil {
 		report(totalPlatforms, totalPlatforms)
@@ -176,7 +181,7 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 }
 
 // DispatchPlatformUpdate 按平台分发轮询更新
-func DispatchPlatformUpdate(ctx context.Context, platform constant.TaskPlatform, taskChannelM map[int][]string, taskM map[string]*model.Task) {
+func DispatchPlatformUpdate(ctx context.Context, platform constant.TaskPlatform, tasksByChannel map[int][]*model.Task) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -184,73 +189,74 @@ func DispatchPlatformUpdate(ctx context.Context, platform constant.TaskPlatform,
 	case constant.TaskPlatformMidjourney:
 		// MJ 轮询由其自身处理，这里预留入口
 	case constant.TaskPlatformSuno:
-		_ = UpdateSunoTasks(ctx, taskChannelM, taskM)
+		_ = UpdateSunoTasks(ctx, tasksByChannel)
 	default:
-		if err := UpdateVideoTasks(ctx, platform, taskChannelM, taskM); err != nil {
+		if err := UpdateVideoTasks(ctx, platform, tasksByChannel); err != nil {
 			common.SysLog(fmt.Sprintf("UpdateVideoTasks fail: %s", err))
 		}
 	}
 }
 
 // UpdateSunoTasks 按渠道更新所有 Suno 任务
-func UpdateSunoTasks(ctx context.Context, taskChannelM map[int][]string, taskM map[string]*model.Task) error {
-	for channelId, taskIds := range taskChannelM {
+func UpdateSunoTasks(ctx context.Context, tasksByChannel map[int][]*model.Task) error {
+	for channelID, tasks := range tasksByChannel {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		err := updateSunoTasks(ctx, channelId, taskIds, taskM)
+		ch, err := model.CacheGetChannel(channelID)
 		if err != nil {
-			logger.LogError(ctx, fmt.Sprintf("渠道 #%d 更新异步任务失败: %s", channelId, err.Error()))
+			common.SysLog(fmt.Sprintf("CacheGetChannel: %v", err))
+			var failedIDs []int64
+			for _, task := range tasks {
+				failedIDs = append(failedIDs, task.ID)
+			}
+			if err := model.TaskBulkUpdateByID(failedIDs, map[string]any{
+				"fail_reason": fmt.Sprintf("获取渠道信息失败，请联系管理员，渠道ID：%d", channelID),
+				"status":      "FAILURE",
+				"progress":    "100%",
+			}); err != nil {
+				common.SysLog(fmt.Sprintf("UpdateSunoTask error: %v", err))
+			}
+			continue
 		}
-	}
-	return nil
-}
-
-func updateSunoTasks(ctx context.Context, channelId int, taskIds []string, taskM map[string]*model.Task) error {
-	logger.LogInfo(ctx, fmt.Sprintf("渠道 #%d 未完成的任务有: %d", channelId, len(taskIds)))
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if len(taskIds) == 0 {
-		return nil
-	}
-	ch, err := model.CacheGetChannel(channelId)
-	if err != nil {
-		common.SysLog(fmt.Sprintf("CacheGetChannel: %v", err))
-		// Collect DB primary key IDs for bulk update (taskIds are upstream IDs, not task_id column values)
-		var failedIDs []int64
-		for _, upstreamID := range taskIds {
-			if t, ok := taskM[upstreamID]; ok {
-				failedIDs = append(failedIDs, t.ID)
+		// Upstream IDs are unique only within an endpoint/account. A response
+		// may only update (or refund) tasks actually included in that batch.
+		batches := make(map[model.TaskEndpoint]map[string]*model.Task)
+		for _, task := range tasks {
+			endpoint := task.UpstreamEndpoint(ch)
+			if batches[endpoint] == nil {
+				batches[endpoint] = make(map[string]*model.Task)
+			}
+			batches[endpoint][task.GetUpstreamTaskID()] = task
+		}
+		for endpoint, batch := range batches {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err := pollSunoBatch(ctx, ch, endpoint, batch); err != nil {
+				logger.LogError(ctx, fmt.Sprintf("渠道 #%d 更新异步任务失败: %s", channelID, err.Error()))
 			}
 		}
-		err = model.TaskBulkUpdateByID(failedIDs, map[string]any{
-			"fail_reason": fmt.Sprintf("获取渠道信息失败，请联系管理员，渠道ID：%d", channelId),
-			"status":      "FAILURE",
-			"progress":    "100%",
-		})
-		if err != nil {
-			common.SysLog(fmt.Sprintf("UpdateSunoTask error: %v", err))
-		}
-		return err
 	}
+	return ctx.Err()
+}
+
+func pollSunoBatch(ctx context.Context, ch *model.Channel, endpoint model.TaskEndpoint, taskM map[string]*model.Task) error {
 	adaptor := GetTaskAdaptorFunc(constant.TaskPlatformSuno)
 	if adaptor == nil {
 		return errors.New("adaptor not found")
 	}
-	proxy := ch.GetSetting().Proxy
-	resp, err := adaptor.FetchTask(*ch.BaseURL, ch.Key, map[string]any{
-		"ids": taskIds,
-	}, proxy)
+	taskIds := lo.Keys(taskM)
+	resp, err := adaptor.FetchTask(endpoint, map[string]any{"ids": taskIds}, ch.GetSetting().Proxy)
 	if err != nil {
 		common.SysLog(fmt.Sprintf("Get Task Do req error: %v", err))
 		return err
 	}
+	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		logger.LogError(ctx, fmt.Sprintf("Get Task status code: %d", resp.StatusCode))
 		return fmt.Errorf("Get Task status code: %d", resp.StatusCode)
 	}
-	defer resp.Body.Close()
 	responseBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		common.SysLog(fmt.Sprintf("Get Suno Task parse body error: %v", err))
@@ -263,7 +269,7 @@ func updateSunoTasks(ctx context.Context, channelId int, taskIds []string, taskM
 		return err
 	}
 	if !responseItems.IsSuccess() {
-		common.SysLog(fmt.Sprintf("渠道 #%d 未完成的任务有: %d, 成功获取到任务数: %s", channelId, len(taskIds), string(responseBody)))
+		common.SysLog(fmt.Sprintf("渠道 #%d 未完成的任务有: %d, 成功获取到任务数: %s", ch.Id, len(taskIds), string(responseBody)))
 		return err
 	}
 
@@ -349,25 +355,21 @@ func taskNeedsUpdate(oldTask *model.Task, newTask taskdto.SunoDataResponse) bool
 }
 
 // UpdateVideoTasks 按渠道更新所有视频任务
-func UpdateVideoTasks(ctx context.Context, platform constant.TaskPlatform, taskChannelM map[int][]string, taskM map[string]*model.Task) error {
-	channelIDs := make([]int, 0, len(taskChannelM))
-	for channelID := range taskChannelM {
-		channelIDs = append(channelIDs, channelID)
-	}
+func UpdateVideoTasks(ctx context.Context, platform constant.TaskPlatform, tasksByChannel map[int][]*model.Task) error {
+	channelIDs := lo.Keys(tasksByChannel)
 	sort.Ints(channelIDs)
 
 	var wg sync.WaitGroup
 	for _, channelId := range channelIDs {
-		taskIds := taskChannelM[channelId]
-		if len(taskIds) == 0 {
+		tasks := tasksByChannel[channelId]
+		if len(tasks) == 0 {
 			continue
 		}
-		taskIds = append([]string(nil), taskIds...)
 
 		wg.Add(1)
 		gopool.Go(func() {
 			defer wg.Done()
-			if err := updateVideoTasks(ctx, platform, channelId, taskIds, taskM); err != nil {
+			if err := updateVideoTasks(ctx, platform, channelId, tasks); err != nil {
 				logger.LogError(ctx, fmt.Sprintf("Channel #%d failed to update video async tasks: %s", channelId, err.Error()))
 			}
 		})
@@ -379,22 +381,16 @@ func UpdateVideoTasks(ctx context.Context, platform constant.TaskPlatform, taskC
 	return nil
 }
 
-func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, channelId int, taskIds []string, taskM map[string]*model.Task) error {
-	logger.LogInfo(ctx, fmt.Sprintf("Channel #%d pending video tasks: %d", channelId, len(taskIds)))
+func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, channelId int, tasks []*model.Task) error {
+	logger.LogInfo(ctx, fmt.Sprintf("Channel #%d pending video tasks: %d", channelId, len(tasks)))
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if len(taskIds) == 0 {
-		return nil
-	}
-	cacheGetChannel, err := model.CacheGetChannel(channelId)
+	ch, err := model.CacheGetChannel(channelId)
 	if err != nil {
-		// Collect DB primary key IDs for bulk update (taskIds are upstream IDs, not task_id column values)
 		var failedIDs []int64
-		for _, upstreamID := range taskIds {
-			if t, ok := taskM[upstreamID]; ok {
-				failedIDs = append(failedIDs, t.ID)
-			}
+		for _, task := range tasks {
+			failedIDs = append(failedIDs, task.ID)
 		}
 		errUpdate := model.TaskBulkUpdateByID(failedIDs, map[string]any{
 			"fail_reason": fmt.Sprintf("Failed to get channel info, channel ID: %d", channelId),
@@ -410,21 +406,15 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 	if adaptor == nil {
 		return fmt.Errorf("video adaptor not found")
 	}
-	info := &relaycommon.RelayInfo{}
-	info.ChannelMeta = &relaycommon.ChannelMeta{
-		ChannelBaseUrl: cacheGetChannel.GetBaseURL(),
-	}
-	info.ApiKey = cacheGetChannel.Key
-	adaptor.Init(info)
-	disablePollingSleep := cacheGetChannel.GetOtherSettings().DisableTaskPollingSleep
-	for i, taskId := range taskIds {
+	disablePollingSleep := ch.GetOtherSettings().DisableTaskPollingSleep
+	for i, task := range tasks {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := updateVideoSingleTask(ctx, adaptor, cacheGetChannel, taskId, taskM); err != nil {
-			logger.LogError(ctx, fmt.Sprintf("Failed to update video task %s: %s", taskId, err.Error()))
+		if err := updateVideoSingleTask(ctx, adaptor, ch, task); err != nil {
+			logger.LogError(ctx, fmt.Sprintf("Failed to update video task %s: %s", task.TaskID, err.Error()))
 		}
-		if disablePollingSleep || i == len(taskIds)-1 {
+		if disablePollingSleep || i == len(tasks)-1 {
 			continue
 		}
 
@@ -438,31 +428,19 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 	return nil
 }
 
-func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *model.Channel, taskId string, taskM map[string]*model.Task) error {
+func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *model.Channel, task *model.Task) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	baseURL := constant.ChannelBaseURLs[ch.Type]
-	if ch.GetBaseURL() != "" {
-		baseURL = ch.GetBaseURL()
-	}
-	proxy := ch.GetSetting().Proxy
-
-	task := taskM[taskId]
-	if task == nil {
-		logger.LogError(ctx, fmt.Sprintf("Task %s not found in taskM", taskId))
-		return fmt.Errorf("task %s not found", taskId)
-	}
-	key := ch.Key
-
-	privateData := task.PrivateData
-	if privateData.Key != "" {
-		key = privateData.Key
-	}
-	resp, err := adaptor.FetchTask(baseURL, key, map[string]any{
-		"task_id": task.GetUpstreamTaskID(),
-		"action":  task.Action,
-	}, proxy)
+	taskId := task.GetUpstreamTaskID()
+	endpoint := task.UpstreamEndpoint(ch)
+	settings := ch.GetSetting()
+	// Some adaptors also fetch the media URL while parsing a completed job.
+	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+		ChannelType: ch.Type, ChannelBaseUrl: endpoint.BaseURL, ApiKey: endpoint.Key,
+		UsingChannelFallback: endpoint.Fallback, ChannelSetting: settings,
+	}})
+	resp, err := adaptor.FetchTask(endpoint, map[string]any{"task_id": taskId, "action": task.Action}, settings.Proxy)
 	if err != nil {
 		return fmt.Errorf("fetchTask failed for task %s: %w", taskId, err)
 	}

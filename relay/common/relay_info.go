@@ -61,6 +61,10 @@ type ChannelMeta struct {
 	ChannelIsMultiKey    bool
 	ChannelMultiKeyIndex int
 	ChannelBaseUrl       string
+	UsingChannelFallback bool
+	// First upstream HTTP status, before status mappings. An accepted request
+	// must not be replayed because a later read or poll failed.
+	UpstreamStatusCode   int
 	ApiType              int
 	ApiVersion           string
 	ApiKey               string
@@ -131,8 +135,10 @@ type RelayInfo struct {
 	StartTime         time.Time
 	FirstResponseTime time.Time
 	// TriedBaseURLs 记录本次请求已尝试过的渠道地址，切换渠道时重置。
-	TriedBaseURLs   []string
-	isFirstResponse bool
+	TriedBaseURLs []string
+	// Request-scoped: selecting the same channel again must not fan out to its fallback repeatedly.
+	triedChannelFallback map[int]struct{}
+	isFirstResponse      bool
 	//SendLastReasoningResponse bool
 	IsStream               bool
 	IsGeminiBatchEmbedding bool
@@ -261,6 +267,7 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 		ChannelIsMultiKey:    common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey),
 		ChannelMultiKeyIndex: common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex),
 		ChannelBaseUrl:       common.GetContextKeyString(c, constant.ContextKeyChannelBaseUrl),
+		UsingChannelFallback: common.GetContextKeyBool(c, constant.ContextKeyUsingChannelFallback),
 		ApiType:              apiType,
 		ApiVersion:           c.GetString("api_version"),
 		ApiKey:               common.GetContextKeyString(c, constant.ContextKeyChannelKey),
@@ -295,6 +302,10 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 	}
 
 	info.ChannelMeta = channelMeta
+	// Re-evaluate parameter-driven header overrides for this endpoint; a
+	// previous attempt's credentials must never travel to a different host.
+	info.RuntimeHeadersOverride, info.UseRuntimeHeadersOverride = nil, false
+	info.ParamOverrideAudit = nil
 
 	// Channel identity feeds the converter options snapshot (e.g.
 	// OpenRouterDialect); drop the cache so a cross-channel retry rebuilds it.

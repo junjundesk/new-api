@@ -32,22 +32,32 @@ type taskPollingFetchAdaptor struct {
 
 type sunoFailurePollingAdaptor struct {
 	failReason string
+	batches    map[model.TaskEndpoint][]string
 }
 
 func (a *sunoFailurePollingAdaptor) Init(_ *relaycommon.RelayInfo) {}
 
-func (a *sunoFailurePollingAdaptor) FetchTask(_ string, _ string, body map[string]any, _ string) (*http.Response, error) {
+func (a *sunoFailurePollingAdaptor) FetchTask(endpoint model.TaskEndpoint, body map[string]any, _ string) (*http.Response, error) {
 	taskIDs, _ := body["ids"].([]string)
+	reason := a.failReason
+	if a.batches != nil {
+		a.batches[endpoint] = append(a.batches[endpoint], taskIDs...)
+		reason = "job failed at " + endpoint.BaseURL
+	}
 	items := make([]taskdto.SunoDataResponse, 0, len(taskIDs))
 	for _, taskID := range taskIDs {
 		items = append(items, taskdto.SunoDataResponse{
 			TaskID:     taskID,
 			Status:     string(model.TaskStatusFailure),
-			FailReason: a.failReason,
+			FailReason: reason,
 			FinishTime: time.Now().Unix(),
 		})
 	}
 
+	if a.batches != nil && !endpoint.Fallback {
+		// An extraneous ID from the primary must not modify the backup's job.
+		items = append(items, taskdto.SunoDataResponse{TaskID: "job-2", Status: string(model.TaskStatusFailure), FailReason: "wrong account"})
+	}
 	responseBody, err := common.Marshal(taskdto.TaskResponse[[]taskdto.SunoDataResponse]{
 		Code: taskdto.TaskSuccessCode,
 		Data: items,
@@ -71,7 +81,7 @@ func (a *sunoFailurePollingAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *re
 
 func (a *taskPollingFetchAdaptor) Init(_ *relaycommon.RelayInfo) {}
 
-func (a *taskPollingFetchAdaptor) FetchTask(_ string, _ string, body map[string]any, _ string) (*http.Response, error) {
+func (a *taskPollingFetchAdaptor) FetchTask(_ model.TaskEndpoint, body map[string]any, _ string) (*http.Response, error) {
 	taskID, _ := body["task_id"].(string)
 	if taskID == a.blockTaskID && a.releaseBlock != nil {
 		a.blockOnce.Do(func() {
@@ -181,15 +191,7 @@ func TestUpdateVideoTasksDefaultSleepWaitsBetweenTasks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
-	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]string{
-		channelID: {
-			first.GetUpstreamTaskID(),
-			second.GetUpstreamTaskID(),
-		},
-	}, map[string]*model.Task{
-		first.GetUpstreamTaskID():  first,
-		second.GetUpstreamTaskID(): second,
-	})
+	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]*model.Task{channelID: {first, second}})
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Equal(t, 1, adaptor.fetchCount())
@@ -211,15 +213,7 @@ func TestUpdateVideoTasksCanSkipPollingSleepPerChannel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 
-	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]string{
-		channelID: {
-			first.GetUpstreamTaskID(),
-			second.GetUpstreamTaskID(),
-		},
-	}, map[string]*model.Task{
-		first.GetUpstreamTaskID():  first,
-		second.GetUpstreamTaskID(): second,
-	})
+	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]*model.Task{channelID: {first, second}})
 
 	require.NoError(t, err)
 	assert.Equal(t, 2, adaptor.fetchCount())
@@ -245,20 +239,8 @@ func TestUpdateVideoTasksDefaultSleepDoesNotBlockOtherChannels(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
-	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]string{
-		firstChannelID: {
-			firstChannelFirst.GetUpstreamTaskID(),
-			firstChannelSecond.GetUpstreamTaskID(),
-		},
-		secondChannelID: {
-			secondChannelFirst.GetUpstreamTaskID(),
-			secondChannelSecond.GetUpstreamTaskID(),
-		},
-	}, map[string]*model.Task{
-		firstChannelFirst.GetUpstreamTaskID():   firstChannelFirst,
-		firstChannelSecond.GetUpstreamTaskID():  firstChannelSecond,
-		secondChannelFirst.GetUpstreamTaskID():  secondChannelFirst,
-		secondChannelSecond.GetUpstreamTaskID(): secondChannelSecond,
+	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]*model.Task{
+		firstChannelID: {firstChannelFirst, firstChannelSecond}, secondChannelID: {secondChannelFirst, secondChannelSecond},
 	})
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -295,18 +277,8 @@ func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
 
 	errCh := make(chan error, 1)
 	gopool.Go(func() {
-		errCh <- UpdateVideoTasks(context.Background(), constant.TaskPlatform("kling"), map[int][]string{
-			slowChannelID: {
-				slowTask.GetUpstreamTaskID(),
-			},
-			fastChannelID: {
-				fastFirst.GetUpstreamTaskID(),
-				fastSecond.GetUpstreamTaskID(),
-			},
-		}, map[string]*model.Task{
-			slowTask.GetUpstreamTaskID():   slowTask,
-			fastFirst.GetUpstreamTaskID():  fastFirst,
-			fastSecond.GetUpstreamTaskID(): fastSecond,
+		errCh <- UpdateVideoTasks(context.Background(), constant.TaskPlatform("kling"), map[int][]*model.Task{
+			slowChannelID: {slowTask}, fastChannelID: {fastFirst, fastSecond},
 		})
 	})
 
@@ -352,20 +324,8 @@ func TestUpdateVideoTasksMixedChannelSleepSettings(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
-	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]string{
-		sleepyChannelID: {
-			sleepyFirst.GetUpstreamTaskID(),
-			sleepySecond.GetUpstreamTaskID(),
-		},
-		fastChannelID: {
-			fastFirst.GetUpstreamTaskID(),
-			fastSecond.GetUpstreamTaskID(),
-		},
-	}, map[string]*model.Task{
-		sleepyFirst.GetUpstreamTaskID():  sleepyFirst,
-		sleepySecond.GetUpstreamTaskID(): sleepySecond,
-		fastFirst.GetUpstreamTaskID():    fastFirst,
-		fastSecond.GetUpstreamTaskID():   fastSecond,
+	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]*model.Task{
+		sleepyChannelID: {sleepyFirst, sleepySecond}, fastChannelID: {fastFirst, fastSecond},
 	})
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -410,12 +370,8 @@ func TestUpdateSunoTasksStalePollsRefundExactlyOnce(t *testing.T) {
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
 	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
 
-	require.NoError(t, updateSunoTasks(context.Background(), channelID, []string{upstreamTaskID}, map[string]*model.Task{
-		upstreamTaskID: &firstPollTask,
-	}))
-	require.NoError(t, updateSunoTasks(context.Background(), channelID, []string{upstreamTaskID}, map[string]*model.Task{
-		upstreamTaskID: &staleSecondPollTask,
-	}))
+	require.NoError(t, UpdateSunoTasks(context.Background(), map[int][]*model.Task{channelID: {&firstPollTask}}))
+	require.NoError(t, UpdateSunoTasks(context.Background(), map[int][]*model.Task{channelID: {&staleSecondPollTask}}))
 
 	var reloaded model.Task
 	require.NoError(t, model.DB.First(&reloaded, task.ID).Error)
@@ -424,6 +380,50 @@ func TestUpdateSunoTasksStalePollsRefundExactlyOnce(t *testing.T) {
 	assert.Equal(t, initialUserQuota+taskQuota, getUserQuota(t, userID))
 	assert.Equal(t, initialTokenQuota+taskQuota, getTokenRemainQuota(t, tokenID))
 	assert.Equal(t, int64(1), countLogs(t))
+}
+
+func TestSunoTaskFallbackBatchesScopeOverlappingIDsAndCredentials(t *testing.T) {
+	truncate(t)
+	const channelID = 411
+	base := "https://primary.invalid"
+	ch := model.Channel{Id: channelID, Type: constant.ChannelTypeSunoAPI, Key: "primary", BaseURL: &base}
+	require.NoError(t, model.DB.Create(&ch).Error)
+	adaptor := &sunoFailurePollingAdaptor{batches: make(map[model.TaskEndpoint][]string)}
+	previousFactory, cache, limit := GetTaskAdaptorFunc, common.MemoryCacheEnabled, constant.TaskQueryLimit
+	t.Cleanup(func() {
+		GetTaskAdaptorFunc, common.MemoryCacheEnabled, constant.TaskQueryLimit = previousFactory, cache, limit
+	})
+	common.MemoryCacheEnabled, constant.TaskQueryLimit = false, 100
+	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
+	primary := model.TaskEndpoint{BaseURL: base, Key: "primary"}
+	oldBackup := model.TaskEndpoint{BaseURL: "https://backup.invalid", Key: "old-account", Fallback: true}
+	newBackup := model.TaskEndpoint{BaseURL: oldBackup.BaseURL, Key: "new-account", Fallback: true}
+	for _, tc := range []struct {
+		id, upstream string
+		endpoint     model.TaskEndpoint
+	}{
+		{"first", "job-1", primary}, {"second", "job-1", oldBackup}, {"third", "job-2", oldBackup}, {"fourth", "job-1", newBackup},
+	} {
+		task := &model.Task{TaskID: tc.id, Platform: constant.TaskPlatformSuno, ChannelId: channelID,
+			UserId: 1, Status: model.TaskStatusQueued, Progress: "10%", SubmitTime: time.Now().Unix(), PrivateData: model.TaskPrivateData{UpstreamTaskID: tc.upstream}}
+		if tc.endpoint.Fallback {
+			task.PrivateData.FallbackBaseURL, task.PrivateData.Key = tc.endpoint.BaseURL, tc.endpoint.Key
+		}
+		require.NoError(t, task.Insert())
+	}
+	summary := RunTaskPollingOnce(context.Background(), nil)
+	require.Equal(t, 4, summary.UnfinishedTasks)
+	assert.Len(t, adaptor.batches, 3)
+	assert.ElementsMatch(t, []string{"job-1"}, adaptor.batches[primary])
+	assert.ElementsMatch(t, []string{"job-1", "job-2"}, adaptor.batches[oldBackup])
+	assert.ElementsMatch(t, []string{"job-1"}, adaptor.batches[newBackup])
+	var tasks []model.Task
+	require.NoError(t, model.DB.Where("channel_id = ?", channelID).Find(&tasks).Error)
+	require.Len(t, tasks, 4)
+	for _, task := range tasks {
+		assert.EqualValues(t, model.TaskStatusFailure, task.Status)
+		assert.Equal(t, "job failed at "+task.UpstreamEndpoint(&ch).BaseURL, task.FailReason)
+	}
 }
 
 func TestRunTaskPollingOnceDoesNotRefundHistoricalFailedTask(t *testing.T) {

@@ -34,10 +34,10 @@ import {
   transformFormDataToUpdatePayload,
   type ChannelFormValues,
 } from '../lib'
-import type { Channel } from '../types'
+import type { Channel, ChannelWritePayload } from '../types'
 
 type UseChannelMutateFormParams = {
-  currentRow?: Channel | null
+  channelDetails?: Channel
   isEditing: boolean
   isMultiKeyChannel: boolean
   onSuccess: () => void
@@ -48,13 +48,16 @@ const SENSITIVE_UPDATE_FIELDS = [
   'key',
   'base_url',
   'base_urls',
+  'fallback_enabled',
+  'fallback_base_url',
+  'fallback_key',
   'openai_organization',
   'param_override',
   'header_override',
   'setting',
   'settings',
   'other',
-] satisfies (keyof Channel)[]
+] satisfies (keyof ChannelWritePayload)[]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -92,10 +95,14 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
 
   return useMutation({
     mutationFn: async (data: ChannelFormValues): Promise<string> => {
-      if (props.isEditing && props.currentRow) {
+      if (props.isEditing) {
+        if (!props.channelDetails) {
+          throw new Error(t('Failed to load channel details'))
+        }
         const payload = transformFormDataToUpdatePayload(
           data,
-          props.currentRow.id
+          props.channelDetails.id,
+          props.channelDetails
         )
         if (!data.key?.trim()) {
           delete payload.key
@@ -117,7 +124,7 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
             : payload
 
         const response = await updateChannel(
-          props.currentRow.id,
+          props.channelDetails.id,
           payloadWithKeyMode
         )
         if (!response.success) {

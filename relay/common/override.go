@@ -432,10 +432,22 @@ func GetEffectiveHeaderOverride(info *RelayInfo) map[string]interface{} {
 	if info == nil {
 		return map[string]interface{}{}
 	}
+	source := getHeaderOverrideMap(info)
 	if info.UseRuntimeHeadersOverride {
-		return sanitizeHeaderOverrideMap(info.RuntimeHeadersOverride)
+		source = info.RuntimeHeadersOverride
 	}
-	return sanitizeHeaderOverrideMap(getHeaderOverrideMap(info))
+	headers := sanitizeHeaderOverrideMap(source)
+	if info.ChannelMeta != nil && info.UsingChannelFallback {
+		// An override or passthrough rule can carry a primary credential under
+		// any header name. Only forward explicit fallback-key templates.
+		for name, value := range headers {
+			template, _ := value.(string)
+			if !strings.Contains(template, "{api_key}") || strings.HasPrefix(template, "{client_header:") || isHeaderPassthroughRuleKeyForOverride(name) || name == "host" || name == "proxy-authorization" {
+				delete(headers, name)
+			}
+		}
+	}
+	return headers
 }
 
 func tryParseOperations(paramOverride map[string]interface{}) ([]ParamOperation, bool) {

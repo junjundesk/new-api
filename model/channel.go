@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -34,13 +37,18 @@ type Channel struct {
 	ResponseTime       int      `json:"response_time"` // in milliseconds
 	BaseURL            *string  `json:"base_url" gorm:"column:base_url;default:''"`
 	BaseURLs           []string `json:"base_urls" gorm:"type:text;serializer:json"`
-	Other              string   `json:"other"`
-	Balance            float64  `json:"balance"` // in USD
-	BalanceUpdatedTime int64    `json:"balance_updated_time" gorm:"bigint"`
-	Models             string   `json:"models"`
-	Group              string   `json:"group" gorm:"type:varchar(64);default:'default'"`
-	UsedQuota          int64    `json:"used_quota" gorm:"bigint;default:0"`
-	ModelMapping       *string  `json:"model_mapping" gorm:"type:text"`
+	// General saves (including redacted/stale Channel instances) must not write
+	// any part of this tuple. Only an explicit fallback update may replace it.
+	FallbackEnabled    bool    `json:"fallback_enabled" gorm:"<-:create"`
+	FallbackBaseURL    string  `json:"fallback_base_url" gorm:"<-:create;type:text"`
+	FallbackKey        string  `json:"-" gorm:"<-:create;type:text"`
+	Other              string  `json:"other"`
+	Balance            float64 `json:"balance"` // in USD
+	BalanceUpdatedTime int64   `json:"balance_updated_time" gorm:"bigint"`
+	Models             string  `json:"models"`
+	Group              string  `json:"group" gorm:"type:varchar(64);default:'default'"`
+	UsedQuota          int64   `json:"used_quota" gorm:"bigint;default:0"`
+	ModelMapping       *string `json:"model_mapping" gorm:"type:text"`
 	//MaxInputTokens     *int    `json:"max_input_tokens" gorm:"default:0"`
 	StatusCodeMapping *string `json:"status_code_mapping" gorm:"type:varchar(1024);default:''"`
 	Priority          *int64  `json:"priority" gorm:"bigint;default:0"`
@@ -350,14 +358,17 @@ func (channel *Channel) GetAutoBan() bool {
 }
 
 func (channel *Channel) Save() error {
-	return DB.Save(channel).Error
+	if channel.Id != 0 && channel.Key == "" {
+		return channel.SaveWithoutKey()
+	}
+	return DB.Session(&gorm.Session{Logger: credentialWriteLogger{DB.Logger}}).Save(channel).Error
 }
 
 func (channel *Channel) SaveWithoutKey() error {
 	if channel.Id == 0 {
 		return errors.New("channel ID is 0")
 	}
-	return DB.Omit("key").Save(channel).Error
+	return DB.Model(channel).Select("*").Omit("key", "fallback_key").Updates(channel).Error
 }
 
 func GetAllChannels(startIdx int, num int, selectAll bool, idSort bool, sortOptions ...ChannelSortOptions) ([]*Channel, error) {
@@ -367,7 +378,7 @@ func GetAllChannels(startIdx int, num int, selectAll bool, idSort bool, sortOpti
 	if selectAll {
 		err = order.Apply(DB).Find(&channels).Error
 	} else {
-		err = order.Apply(DB).Limit(num).Offset(startIdx).Omit("key").Find(&channels).Error
+		err = order.Apply(DB).Limit(num).Offset(startIdx).Omit("key", "fallback_key").Find(&channels).Error
 	}
 	return channels, err
 }
@@ -387,7 +398,7 @@ func GetChannelsByTag(tag string, idSort bool, selectAll bool, sortOptions ...Ch
 	order := resolveChannelSortOptions(idSort, sortOptions)
 	query := order.Apply(DB.Where("tag = ?", tag))
 	if !selectAll {
-		query = query.Omit("key")
+		query = query.Omit("key", "fallback_key")
 	}
 	err := query.Find(&channels).Error
 	return channels, err
@@ -411,7 +422,7 @@ func SearchChannels(keyword string, group string, model string, idSort bool, sor
 	order := resolveChannelSortOptions(idSort, sortOptions)
 
 	// 构造基础查询
-	baseQuery := DB.Model(&Channel{}).Omit("key")
+	baseQuery := DB.Model(&Channel{}).Omit("key", "fallback_key")
 
 	// 构造WHERE子句
 	whereClause := "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
@@ -432,7 +443,7 @@ func GetChannelById(id int, selectAll bool) (*Channel, error) {
 	if selectAll {
 		err = DB.First(channel, "id = ?", id).Error
 	} else {
-		err = DB.Omit("key").First(channel, "id = ?", id).Error
+		err = DB.Omit("key", "fallback_key").First(channel, "id = ?", id).Error
 	}
 	if err != nil {
 		return nil, err
@@ -444,7 +455,7 @@ func BatchInsertChannels(channels []Channel) error {
 	if len(channels) == 0 {
 		return nil
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
+	return DB.Session(&gorm.Session{Logger: credentialWriteLogger{DB.Logger}}).Transaction(func(tx *gorm.DB) error {
 		for _, chunk := range lo.Chunk(channels, 50) {
 			if err := tx.Create(&chunk).Error; err != nil {
 				return err
@@ -512,6 +523,88 @@ func (channel *Channel) GetBaseURL() string {
 	return url
 }
 
+// GetFallbackEndpoint reads the independently configured credential, never a
+// key from the primary pool. Redacted channels cannot be used for fallback.
+func (channel *Channel) GetFallbackEndpoint() (baseURL, key string, enabled bool) {
+	if channel == nil || !channel.FallbackEnabled || strings.TrimSpace(channel.FallbackBaseURL) == "" || strings.TrimSpace(channel.FallbackKey) == "" {
+		return "", "", false
+	}
+	return channel.FallbackBaseURL, channel.FallbackKey, true
+}
+
+// NormalizeFallbackEndpoint validates the complete tuple before it is stored.
+// Errors must not include the submitted URL or any part of the credential.
+func (channel *Channel) NormalizeFallbackEndpoint() error {
+	if !channel.FallbackEnabled {
+		channel.FallbackBaseURL, channel.FallbackKey = "", ""
+		return nil
+	}
+	switch channel.Type {
+	case constant.ChannelTypeMidjourney, constant.ChannelTypeMidjourneyPlus, constant.ChannelTypeXunfei:
+		return errors.New("endpoint fallback is not supported for this channel type")
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(channel.FallbackBaseURL), "/")
+	u, err := url.Parse(baseURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || strings.IndexFunc(baseURL, unicode.IsSpace) >= 0 {
+		return errors.New("fallback_base_url must be an absolute HTTP(S) base URL")
+	}
+	if u.User != nil || strings.ContainsAny(baseURL, "?#\\") {
+		return errors.New("fallback_base_url must not contain user info, query, fragment or backslash")
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return errors.New("fallback_base_url has an empty port")
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return errors.New("fallback_base_url has an invalid port")
+		}
+	}
+	key := strings.TrimSpace(channel.FallbackKey)
+	if key == "" {
+		return errors.New("an enabled fallback requires fallback_key; supply the write-only credential or disable fallback")
+	}
+	// Provider-formatted strings (e.g. AK|SK|region) and one pretty-printed
+	// credential object are single keys. Arrays and newline-delimited pools are not.
+	var object map[string]json.RawMessage
+	if strings.HasPrefix(key, "{") {
+		if err := common.UnmarshalJsonStr(key, &object); err != nil || len(object) == 0 {
+			return errors.New("fallback_key must be one valid credential object")
+		}
+	} else if strings.HasPrefix(key, "[") || strings.IndexFunc(key, unicode.IsControl) >= 0 {
+		return errors.New("fallback_key must contain a single credential, not a key list")
+	}
+	var requiredFields []string
+	switch channel.Type {
+	case constant.ChannelTypeCodex:
+		requiredFields = []string{"access_token", "account_id"}
+	case constant.ChannelTypeVertexAi:
+		var settings dto.ChannelOtherSettings
+		if channel.OtherSettings != "" && common.UnmarshalJsonStr(channel.OtherSettings, &settings) != nil {
+			return errors.New("invalid Vertex channel settings")
+		}
+		if settings.VertexKeyType == dto.VertexKeyTypeAPIKey {
+			if object != nil {
+				return errors.New("fallback_key must be a Vertex API key for this channel")
+			}
+		} else {
+			requiredFields = []string{"project_id", "client_email", "private_key"}
+		}
+	}
+	for _, field := range requiredFields {
+		var value string
+		if err := common.Unmarshal(object[field], &value); err != nil || strings.TrimSpace(value) == "" {
+			return fmt.Errorf("fallback_key must contain a credential object with a non-empty %s", field)
+		}
+	}
+	channel.FallbackBaseURL, channel.FallbackKey = baseURL, key
+	return nil
+}
+
+func (channel *Channel) BeforeCreate(_ *gorm.DB) error {
+	return channel.NormalizeFallbackEndpoint()
+}
+
 func (channel *Channel) GetBaseURLs() []string {
 	seen := make(map[string]struct{}, len(channel.BaseURLs))
 	urls := make([]string, 0, len(channel.BaseURLs))
@@ -551,7 +644,7 @@ func (channel *Channel) GetStatusCodeMapping() string {
 
 func (channel *Channel) Insert() error {
 	var err error
-	err = DB.Create(channel).Error
+	err = DB.Session(&gorm.Session{Logger: credentialWriteLogger{DB.Logger}}).Create(channel).Error
 	if err != nil {
 		return err
 	}
@@ -559,53 +652,88 @@ func (channel *Channel) Insert() error {
 	return err
 }
 
+// ChannelFallbackPatch distinguishes an explicit disable/empty URL from an
+// omitted field. A blank key is never a request to clear an enabled credential.
+type ChannelFallbackPatch struct {
+	Enabled *bool
+	BaseURL *string
+	Key     string `json:"-"`
+}
+
 func (channel *Channel) Update() error {
-	// If this is a multi-key channel, recalculate MultiKeySize based on the current key list to avoid inconsistency after editing keys
-	if channel.ChannelInfo.IsMultiKey {
-		var keyStr string
-		if channel.Key != "" {
-			keyStr = channel.Key
-		} else {
-			// If key is not provided, read the existing key from the database
-			if existing, err := GetChannelById(channel.Id, true); err == nil {
-				keyStr = existing.Key
-			}
+	return channel.UpdateWithFallback(nil)
+}
+
+func (channel *Channel) UpdateWithFallback(fallback *ChannelFallbackPatch) error {
+	return DB.Session(&gorm.Session{Logger: credentialWriteLogger{DB.Logger}}).Transaction(func(tx *gorm.DB) error {
+		var stored Channel
+		if err := lockForUpdate(tx).First(&stored, "id = ?", channel.Id).Error; err != nil {
+			return err
 		}
-		// Parse the key list (supports newline separation or JSON array)
-		keys := []string{}
-		if keyStr != "" {
-			trimmed := strings.TrimSpace(keyStr)
-			if strings.HasPrefix(trimmed, "[") {
-				var arr []json.RawMessage
-				if err := common.Unmarshal([]byte(trimmed), &arr); err == nil {
-					keys = make([]string, len(arr))
-					for i, v := range arr {
-						keys[i] = string(v)
-					}
+		providerChanged := channel.Type != 0 && channel.Type != stored.Type
+		settingsChanged := channel.OtherSettings != "" && channel.OtherSettings != stored.OtherSettings
+		if fallback != nil || (stored.FallbackEnabled && (providerChanged || settingsChanged)) {
+			next := stored
+			if providerChanged {
+				next.Type = channel.Type
+			}
+			if settingsChanged {
+				next.OtherSettings = channel.OtherSettings
+			}
+			if !stored.FallbackEnabled || providerChanged {
+				// Never resurrect a disabled secret or reuse one across providers.
+				next.FallbackKey = ""
+			}
+			if fallback != nil {
+				if !next.FallbackEnabled && fallback.Enabled == nil && (fallback.Key != "" || fallback.BaseURL != nil) {
+					return errors.New("enable fallback before setting its URL or credential")
+				}
+				if fallback.Enabled != nil {
+					next.FallbackEnabled = *fallback.Enabled
+				}
+				if fallback.BaseURL != nil {
+					next.FallbackBaseURL = *fallback.BaseURL
+				}
+				if key := strings.TrimSpace(fallback.Key); key != "" {
+					next.FallbackKey = key
 				}
 			}
-			if len(keys) == 0 { // fallback to newline split
-				keys = strings.Split(strings.Trim(keyStr, "\n"), "\n")
+			if err := next.NormalizeFallbackEndpoint(); err != nil {
+				return err
+			}
+			if next.FallbackEnabled != stored.FallbackEnabled || next.FallbackBaseURL != stored.FallbackBaseURL || next.FallbackKey != stored.FallbackKey {
+				// This is the sole update path for the create-only Channel fields.
+				if err := tx.Table("channels").Where("id = ?", channel.Id).Updates(map[string]any{
+					"fallback_enabled": next.FallbackEnabled, "fallback_base_url": next.FallbackBaseURL, "fallback_key": next.FallbackKey,
+				}).Error; err != nil {
+					return err
+				}
 			}
 		}
-		channel.ChannelInfo.MultiKeySize = len(keys)
-		// Clean up status data that exceeds the new key count to prevent index out of range
-		if channel.ChannelInfo.MultiKeyStatusList != nil {
+		if channel.ChannelInfo.IsMultiKey {
+			keyList := Channel{Key: stored.Key}
+			if channel.Key != "" {
+				keyList.Key = channel.Key
+			}
+			channel.ChannelInfo.MultiKeySize = len(keyList.GetKeys())
 			for idx := range channel.ChannelInfo.MultiKeyStatusList {
 				if idx >= channel.ChannelInfo.MultiKeySize {
 					delete(channel.ChannelInfo.MultiKeyStatusList, idx)
 				}
 			}
 		}
-	}
-	var err error
-	err = DB.Model(channel).Updates(channel).Error
-	if err != nil {
-		return err
-	}
-	DB.Model(channel).First(channel, "id = ?", channel.Id)
-	err = channel.UpdateAbilities(nil)
-	return err
+		if err := tx.Model(channel).Updates(channel).Error; err != nil {
+			return err
+		}
+		// Reload into a fresh value: NULL on a pre-migration row must not leave
+		// an ignored request field (especially a fallback URL) in the response.
+		var updated Channel
+		if err := tx.First(&updated, "id = ?", channel.Id).Error; err != nil {
+			return err
+		}
+		*channel = updated
+		return channel.UpdateAbilities(tx)
+	})
 }
 
 // UpdateBaseURLs 显式写入主地址与地址列表。结构体 Updates 会跳过零值，
@@ -1017,7 +1145,7 @@ func SearchTags(keyword string, group string, model string, idSort bool) ([]*str
 	}
 
 	// 构造基础查询
-	baseQuery := DB.Model(&Channel{}).Omit("key")
+	baseQuery := DB.Model(&Channel{}).Omit("key", "fallback_key")
 
 	// 构造WHERE子句
 	whereClause := "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
@@ -1088,8 +1216,10 @@ func (channel *Channel) GetSetting() dto.ChannelSettings {
 		err := common.Unmarshal([]byte(*channel.Setting), &setting)
 		if err != nil {
 			common.SysLog(fmt.Sprintf("failed to unmarshal setting: channel_id=%d, error=%v", channel.Id, err))
-			channel.Setting = nil // 清空设置以避免后续错误
-			_ = channel.Save()    // 保存修改
+			if channel.Id != 0 {
+				_ = DB.Model(channel).Where("setting = ?", *channel.Setting).UpdateColumn("setting", nil).Error
+			}
+			channel.Setting = nil
 		}
 	}
 	return setting
@@ -1110,8 +1240,10 @@ func (channel *Channel) GetOtherSettings() dto.ChannelOtherSettings {
 		err := common.UnmarshalJsonStr(channel.OtherSettings, &setting)
 		if err != nil {
 			common.SysLog(fmt.Sprintf("failed to unmarshal setting: channel_id=%d, error=%v", channel.Id, err))
-			channel.OtherSettings = "{}" // 清空设置以避免后续错误
-			_ = channel.Save()           // 保存修改
+			if channel.Id != 0 {
+				_ = DB.Model(channel).Where("settings = ?", channel.OtherSettings).UpdateColumn("settings", "{}").Error
+			}
+			channel.OtherSettings = "{}"
 		}
 	}
 	return setting
@@ -1212,7 +1344,7 @@ func GetChannelsByType(startIdx int, num int, idSort bool, channelType int) ([]*
 	if idSort {
 		order = "id desc"
 	}
-	err := DB.Where("type = ?", channelType).Order(order).Limit(num).Offset(startIdx).Omit("key").Find(&channels).Error
+	err := DB.Where("type = ?", channelType).Order(order).Limit(num).Offset(startIdx).Omit("key", "fallback_key").Find(&channels).Error
 	return channels, err
 }
 

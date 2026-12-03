@@ -150,7 +150,8 @@ import {
   CHANNEL_FORM_DEFAULT_VALUES,
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   DEFAULT_ADVANCED_CUSTOM_CONFIG_JSON,
-  channelFormSchema,
+  canKeepFallbackCredential,
+  createChannelFormSchema,
   channelsQueryKeys,
   getAdvancedCustomStats,
   transformChannelToFormDefaults,
@@ -166,6 +167,8 @@ import {
   findMissingModelsInMapping,
   validateModelMappingJson,
   hasAdvancedSettingsErrors,
+  isValidFallbackBaseUrl,
+  supportsChannelFallback,
   normalizeBaseUrls,
   normalizeCandidateModels,
 } from '../../lib'
@@ -273,6 +276,9 @@ const SENSITIVE_FORM_FIELDS = [
   'type',
   'base_url',
   'base_urls',
+  'fallback_enabled',
+  'fallback_base_url',
+  'fallback_key',
   'key',
   'openai_organization',
   'other',
@@ -705,9 +711,19 @@ export function ChannelMutateDrawer({
   const isMultiKeyChannel =
     isEditing && channelData?.data?.channel_info?.is_multi_key === true
 
-  // Form setup
+  const savedDefaults = useMemo(
+    () =>
+      isEditing && channelData?.data
+        ? transformChannelToFormDefaults(channelData.data)
+        : undefined,
+    [isEditing, channelData?.data]
+  )
+  const resolver = useMemo(
+    () => zodResolver(createChannelFormSchema(savedDefaults)),
+    [savedDefaults]
+  )
   const form = useForm<ChannelFormValues>({
-    resolver: zodResolver(channelFormSchema),
+    resolver,
     defaultValues: CHANNEL_FORM_DEFAULT_VALUES,
   })
 
@@ -720,12 +736,20 @@ export function ChannelMutateDrawer({
   const currentStatus = form.watch('status')
   const currentBaseUrl = form.watch('base_url')
   const currentKey = form.watch('key')
+  const fallbackEnabled = form.watch('fallback_enabled')
+  const fallbackBaseUrl = form.watch('fallback_base_url')
+  const fallbackKey = form.watch('fallback_key')
   const currentOther = form.watch('other')
   const currentModels = form.watch('models')
   const currentName = form.watch('name')
   const currentModelMapping = form.watch('model_mapping')
   const awsKeyType = form.watch('aws_key_type')
   const vertexKeyType = form.watch('vertex_key_type')
+  const canKeepCredential = canKeepFallbackCredential(savedDefaults, {
+    type: currentType,
+    aws_key_type: awsKeyType,
+    vertex_key_type: vertexKeyType,
+  })
   const upstreamModelUpdateCheckEnabled = form.watch(
     'upstream_model_update_check_enabled'
   )
@@ -984,6 +1008,9 @@ export function ChannelMutateDrawer({
   const credentialsHaveErrors = Boolean(
     formErrors.key ||
     formErrors.base_url ||
+    formErrors.fallback_enabled ||
+    formErrors.fallback_base_url ||
+    formErrors.fallback_key ||
     formErrors.other ||
     formErrors.multi_key_mode ||
     formErrors.multi_key_type ||
@@ -1008,7 +1035,11 @@ export function ChannelMutateDrawer({
     // it), so it must not be treated as empty here.
     (isEditing || currentKey?.trim() || currentKey === ' ') &&
     (!providerRequiresBaseUrl || currentBaseUrl?.trim()) &&
-    (!providerRequiresOther || currentOther?.trim())
+    (!providerRequiresOther || currentOther?.trim()) &&
+    (!fallbackEnabled ||
+      (supportsChannelFallback(currentType) &&
+        isValidFallbackBaseUrl(fallbackBaseUrl) &&
+        (canKeepCredential || fallbackKey.trim())))
   )
   const modelsComplete = Boolean(
     currentModelsArray.length > 0 && currentGroups?.length
@@ -1287,19 +1318,17 @@ export function ChannelMutateDrawer({
 
   // Load channel data into form when editing
   useEffect(() => {
-    if (isEditing && channelData?.data) {
-      const defaults = transformChannelToFormDefaults(channelData.data)
-      form.reset(defaults)
+    if (savedDefaults) {
+      form.reset(savedDefaults)
       setAdvancedSettingsOpen(
-        readAdvancedSettingsPreference() || hasAdvancedSettingsValues(defaults)
+        readAdvancedSettingsPreference() ||
+          hasAdvancedSettingsValues(savedDefaults)
       )
       // Store initial values for comparison
-      initialModelsRef.current = parseModelsString(
-        channelData.data.models || ''
-      )
-      initialModelMappingRef.current = channelData.data.model_mapping || ''
+      initialModelsRef.current = parseModelsString(savedDefaults.models)
+      initialModelMappingRef.current = savedDefaults.model_mapping || ''
       initialStatusCodeMappingRef.current =
-        channelData.data.status_code_mapping || ''
+        savedDefaults.status_code_mapping || ''
     } else if (!isEditing) {
       form.reset(CHANNEL_FORM_DEFAULT_VALUES)
       setAdvancedSettingsOpen(false)
@@ -1307,7 +1336,7 @@ export function ChannelMutateDrawer({
       initialModelMappingRef.current = ''
       initialStatusCodeMappingRef.current = ''
     }
-  }, [isEditing, channelData, form])
+  }, [isEditing, savedDefaults, form])
 
   // Handle type change - set default values for specific types
   useEffect(() => {
@@ -1628,9 +1657,10 @@ export function ChannelMutateDrawer({
         queryKey: channelsQueryKeys.detail(channelId),
       })
     }
+    form.reset(CHANNEL_FORM_DEFAULT_VALUES)
     onOpenChange(false)
     setOpen(null)
-  }, [channelId, queryClient, onOpenChange, setOpen])
+  }, [channelId, form, queryClient, onOpenChange, setOpen])
 
   // Show missing models confirmation dialog
   const confirmMissingModelMappings = useCallback(
@@ -1685,7 +1715,7 @@ export function ChannelMutateDrawer({
   }, [])
 
   const channelMutation = useChannelMutateForm({
-    currentRow,
+    channelDetails: channelData?.data,
     isEditing,
     isMultiKeyChannel,
     onSuccess: handleSuccess,
@@ -2182,7 +2212,13 @@ export function ChannelMutateDrawer({
                       id={CHANNEL_EDITOR_SECTION_IDS.credentials}
                       className='scroll-mt-4'
                     >
-                      <ChannelApiAccessSection>
+                      <ChannelApiAccessSection
+                        hasSavedFallback={
+                          savedDefaults?.fallback_enabled === true
+                        }
+                        canKeepCredential={canKeepCredential}
+                        disabled={sensitiveLocked}
+                      >
                         {CHANNEL_TYPE_WARNINGS[currentType] && (
                           <Alert>
                             <AlertDescription>

@@ -48,6 +48,8 @@ export const channelSchema = z.object({
   response_time: z.number(), // in milliseconds
   base_url: z.string().nullish(),
   base_urls: z.array(z.string()).nullish(),
+  fallback_enabled: z.boolean().optional(),
+  fallback_base_url: z.string().nullish(),
   other: z.string().default(''),
   balance: z.number().default(0), // in USD
   balance_updated_time: z.number(),
@@ -75,6 +77,9 @@ export const channelSchema = z.object({
 })
 
 export type Channel = z.infer<typeof channelSchema>
+
+// The fallback credential is accepted on writes, never returned in channel details.
+export type ChannelWritePayload = Partial<Channel> & { fallback_key?: string }
 
 // Check the document and required fields before submitting. The server owns the
 // allowlist for provider-specific settings; pass these through without stripping them.
@@ -371,6 +376,9 @@ export interface ChannelFormData {
   type: number
   base_url: string
   base_urls?: string[]
+  fallback_enabled?: boolean
+  fallback_base_url?: string
+  fallback_key?: string
   key: string
   openai_organization?: string
   models: string
@@ -403,5 +411,5 @@ export interface AddChannelRequest {
   mode: 'single' | 'batch' | 'multi_to_single'
   multi_key_mode?: 'random' | 'polling'
   batch_add_set_key_prefix_2_name?: boolean
-  channel: Partial<Channel>
+  channel: ChannelWritePayload
 }
