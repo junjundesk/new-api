@@ -113,9 +113,11 @@ it('loads the selected key on demand, copies it, and clears it on close', async 
   expect(post).not.toHaveBeenCalled()
   await user.click(reveal)
   expect(post.mock.calls[0][0]).toBe('/api/channel/external-keys/18/reveal')
-  expect(await screen.findByLabelText('External key')).toHaveValue(
-    'sk-ext-example'
-  )
+  const input = await screen.findByLabelText('External key')
+  expect(input).toHaveAttribute('type', 'text')
+  expect(input).toHaveValue('sk-ext-example')
+  await user.click(screen.getByRole('button', { name: 'Hide' }))
+  expect(input).toHaveAttribute('type', 'password')
   await user.click(screen.getByRole('button', { name: 'Copy Key' }))
   expect(await navigator.clipboard.readText()).toBe('sk-ext-example')
   await user.keyboard('{Escape}')

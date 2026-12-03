@@ -41,6 +41,7 @@ type Token struct {
 	ExternalChannelId     int     `json:"-" gorm:"<-:create;not null;default:0;index"`
 	ExternalAllowDisabled bool    `json:"-" gorm:"<-:create"`
 	ExternalKeyCiphertext *string `json:"-" gorm:"type:text"`
+	ExternalKeyPlaintext  *string `json:"-" gorm:"type:text"` // Only used when issued without a persistent encryption secret.
 }
 
 func (token *Token) GetModelMappings() ([]setting.TokenModelMapping, error) {
@@ -149,6 +150,7 @@ func (token *Token) SetAutoGroups(groups []string) error {
 func (token *Token) Clean() {
 	token.Key = ""
 	token.ExternalKeyCiphertext = nil
+	token.ExternalKeyPlaintext = nil
 }
 
 func MaskTokenKey(key string) string {
@@ -382,7 +384,7 @@ func GetTokenById(id int) (*Token, error) {
 	}
 	token := Token{Id: id}
 	var err error = nil
-	err = DB.First(&token, "id = ?", id).Error
+	err = DB.Omit("ExternalKeyPlaintext", "ExternalKeyCiphertext").First(&token, "id = ?", id).Error
 	if shouldUpdateRedis(true, err) {
 		gopool.Go(func() {
 			if err := cacheSetToken(token); err != nil {
@@ -413,7 +415,7 @@ func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
 		// Don't return error - fall through to DB
 	}
 	fromDB = true
-	err = DB.Where(commonKeyCol+" = ?", key).First(&token).Error
+	err = DB.Omit("ExternalKeyPlaintext", "ExternalKeyCiphertext").Where(commonKeyCol+" = ?", key).First(&token).Error
 	return token, err
 }
 

@@ -25,7 +25,7 @@ func ExternalKeyDigest(secret string) string {
 
 func externalChannelKeyAEAD() (cipher.AEAD, error) {
 	if !common.CryptoSecretConfigured || common.CryptoSecret == "" {
-		return nil, errors.New("external key recovery requires a persistent CRYPTO_SECRET or SESSION_SECRET")
+		return nil, errors.New("encrypted external key requires its original CRYPTO_SECRET or SESSION_SECRET")
 	}
 	key, err := hkdf.Key(sha256.New, []byte(common.CryptoSecret), nil, "external-channel-key-reveal-v1", 32)
 	if err != nil {
@@ -44,11 +44,15 @@ func (token *Token) externalKeyAAD() []byte {
 }
 
 func (token *Token) InsertExternalChannelKey(secret string) error {
+	token.Key = ExternalKeyDigest(secret)
+	if !common.CryptoSecretConfigured {
+		token.ExternalKeyPlaintext = &secret
+		return DB.Session(&gorm.Session{Logger: credentialWriteLogger{DB.Logger}}).Create(token).Error
+	}
 	aead, err := externalChannelKeyAEAD()
 	if err != nil {
 		return err
 	}
-	token.Key = ExternalKeyDigest(secret)
 	sealed := base64.RawStdEncoding.EncodeToString(aead.Seal(nil, nil, []byte(secret), token.externalKeyAAD()))
 	token.ExternalKeyCiphertext = &sealed
 	return token.Insert()
@@ -56,11 +60,20 @@ func (token *Token) InsertExternalChannelKey(secret string) error {
 
 func RevealExternalChannelKey(id, issuerID int) (string, error) {
 	var token Token
-	err := DB.Select("user_id", "external_channel_id", "key", "external_key_ciphertext").
-		Where("id = ? AND user_id = ? AND external_channel_id > 0 AND status = ? AND external_key_ciphertext <> ''", id, issuerID, common.TokenStatusEnabled).
+	err := DB.Select("user_id", "external_channel_id", "key", "external_key_plaintext", "external_key_ciphertext").
+		Where("id = ? AND user_id = ? AND external_channel_id > 0 AND status = ?", id, issuerID, common.TokenStatusEnabled).
 		First(&token).Error
 	if err != nil {
 		return "", err
+	}
+	if token.ExternalKeyPlaintext != nil && *token.ExternalKeyPlaintext != "" {
+		if ExternalKeyDigest(*token.ExternalKeyPlaintext) != token.Key {
+			return "", errors.New("stored external key does not match its digest")
+		}
+		return "sk-" + ExternalKeyPrefix + *token.ExternalKeyPlaintext, nil
+	}
+	if token.ExternalKeyCiphertext == nil || *token.ExternalKeyCiphertext == "" {
+		return "", gorm.ErrRecordNotFound // Older keys only stored the relay digest.
 	}
 	aead, err := externalChannelKeyAEAD()
 	if err != nil {
@@ -81,7 +94,7 @@ func RevealExternalChannelKey(id, issuerID int) (string, error) {
 // primary DB, never the asynchronous quota/token cache.
 func ValidateExternalChannelKey(secret string) (*Token, error) {
 	var token Token
-	err := DB.Omit("ExternalKeyCiphertext").Where(commonKeyCol+" = ? AND external_channel_id > 0 AND status = ?", ExternalKeyDigest(secret), common.TokenStatusEnabled).First(&token).Error
+	err := DB.Omit("ExternalKeyPlaintext", "ExternalKeyCiphertext").Where(commonKeyCol+" = ? AND external_channel_id > 0 AND status = ?", ExternalKeyDigest(secret), common.TokenStatusEnabled).First(&token).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrTokenInvalid
 	}
@@ -115,8 +128,9 @@ func ListExternalChannelKeys(page *common.PageInfo, viewerID int) ([]ExternalCha
 	err := query.Select(`tokens.id, tokens.name, tokens.external_channel_id AS channel_id,
 		tokens.external_allow_disabled AS allow_disabled, tokens.status, tokens.created_time,
 		channels.name AS channel_name, users.username,
-		(? AND tokens.user_id = ? AND tokens.status = ? AND COALESCE(tokens.external_key_ciphertext, '') <> '') AS can_reveal`,
-		common.CryptoSecretConfigured, viewerID, common.TokenStatusEnabled).
+		(tokens.user_id = ? AND tokens.status = ? AND (COALESCE(tokens.external_key_plaintext, '') <> ''
+			OR (? AND COALESCE(tokens.external_key_ciphertext, '') <> ''))) AS can_reveal`,
+		viewerID, common.TokenStatusEnabled, common.CryptoSecretConfigured).
 		Joins("LEFT JOIN channels ON channels.id = tokens.external_channel_id").Joins("LEFT JOIN users ON users.id = tokens.user_id").
 		Order("tokens.id DESC").Offset(page.GetStartIdx()).Limit(page.GetPageSize()).Scan(&rows).Error
 	return rows, total, err
@@ -124,7 +138,9 @@ func ListExternalChannelKeys(page *common.PageInfo, viewerID int) ([]ExternalCha
 
 func RevokeExternalChannelKey(id int) error {
 	// Keep the row for any in-flight settlement. No API can re-enable it.
-	result := DB.Model(&Token{}).Where("id = ? AND external_channel_id > 0 AND status = ?", id, common.TokenStatusEnabled).Updates(map[string]any{"status": common.TokenStatusDisabled, "external_key_ciphertext": nil})
+	result := DB.Model(&Token{}).Where("id = ? AND external_channel_id > 0 AND status = ?", id, common.TokenStatusEnabled).Updates(map[string]any{
+		"status": common.TokenStatusDisabled, "external_key_plaintext": nil, "external_key_ciphertext": nil,
+	})
 	if result.Error != nil {
 		return result.Error
 	}

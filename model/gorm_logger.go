@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -44,6 +45,13 @@ func newGormLogger(w io.Writer) logger.Interface {
 		ParameterizedQueries:      !common.DebugEnabled,
 		Colorful:                  true,
 	})
+}
+
+// Keep the SQL trace for credential writes, but never interpolate bearer secrets into it, even in debug mode.
+type credentialWriteLogger struct{ logger.Interface }
+
+func (credentialWriteLogger) ParamsFilter(_ context.Context, sql string, _ ...any) (string, []any) {
+	return sql, nil
 }
 
 // ParameterizedQueries 只过滤 SQL 字符串,驱动错误消息(如 MySQL 1062)同样会

@@ -74,6 +74,25 @@ func TestSanitizeDBErrorKeepsNonDriverErrors(t *testing.T) {
 	assert.Equal(t, err, sanitizeDBError(err))
 }
 
+func TestPlaintextExternalKeyIssuanceKeepsKeyOutOfDebugSQL(t *testing.T) {
+	previousDB, debug, configured := DB, common.DebugEnabled, common.CryptoSecretConfigured
+	t.Cleanup(func() { DB, common.DebugEnabled, common.CryptoSecretConfigured = previousDB, debug, configured })
+	common.DebugEnabled, common.CryptoSecretConfigured = true, false
+	var trace bytes.Buffer
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: newGormLogger(&trace)})
+	require.NoError(t, err)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pool.Close() })
+	require.NoError(t, db.AutoMigrate(&Token{}))
+	DB = db.Debug()
+	const secret = "external-key-log-test-value"
+	token := &Token{UserId: 1, ExternalChannelId: 7}
+	require.NoError(t, token.InsertExternalChannelKey(secret))
+	assert.Contains(t, trace.String(), "INSERT")
+	assert.NotContains(t, trace.String(), secret)
+}
+
 // 保护契约:经 gorm 真实链路,错误日志同时满足 SQL 参数化、驱动错误脱敏、
 // 调用点归因到业务代码;DEBUG=true 恢复参数值与错误原文。
 func TestGormLoggerEndToEndSanitizedOutput(t *testing.T) {

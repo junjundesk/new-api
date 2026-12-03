@@ -34,7 +34,7 @@ func newExternalKeyFixture(t *testing.T) *externalKeyFixture {
 	require.NoError(t, i18n.Init())
 	setupChannelKeyRouteTestDB(t)
 	secret, configured := common.CryptoSecret, common.CryptoSecretConfigured
-	common.CryptoSecret, common.CryptoSecretConfigured = "external-key-test-secret", true
+	common.CryptoSecret, common.CryptoSecretConfigured = "transient-external-key-test-secret", false
 	t.Cleanup(func() { common.CryptoSecret, common.CryptoSecretConfigured = secret, configured })
 	require.NoError(t, model.DB.AutoMigrate(&model.Token{}, &model.Ability{}, &model.ActivityCode{}, &model.ActivityGrant{}))
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
@@ -152,10 +152,10 @@ func TestExternalChannelKeyRevealScope(t *testing.T) {
 	key := f.issue(t, true) // ordinary channel operator, not root
 	var issued model.Token
 	require.NoError(t, model.DB.First(&issued).Error)
-	require.NotNil(t, issued.ExternalKeyCiphertext)
 	raw := strings.TrimPrefix(key, "sk-ext-")
 	assert.Equal(t, model.ExternalKeyDigest(raw), issued.Key)
-	assert.NotContains(t, *issued.ExternalKeyCiphertext, raw)
+	// An unconfigured process gets a different transient secret on restart.
+	common.CryptoSecret = "different-transient-secret"
 
 	legacy := model.Token{UserId: f.owner.Id, ExternalChannelId: f.channel.Id, Key: model.ExternalKeyDigest("legacy-secret")}
 	personal := model.Token{UserId: f.owner.Id, Key: "personal-key"}
@@ -182,7 +182,7 @@ func TestExternalChannelKeyRevealScope(t *testing.T) {
 		}
 		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &body))
 		require.True(t, body.Success)
-		for _, sensitive := range []string{raw, issued.Key, *issued.ExternalKeyCiphertext, legacy.Key, personal.Key, f.channel.Key} {
+		for _, sensitive := range []string{raw, issued.Key, legacy.Key, personal.Key, f.channel.Key} {
 			assert.NotContains(t, w.Body.String(), sensitive)
 		}
 		flags := map[int]bool{}
@@ -222,7 +222,7 @@ func TestExternalChannelKeyRevealScope(t *testing.T) {
 	assert.JSONEq(t, missing, reveal(issued.Id, "issuer-pat").Body.String())
 	var revoked model.Token
 	require.NoError(t, model.DB.First(&revoked, issued.Id).Error)
-	assert.Nil(t, revoked.ExternalKeyCiphertext)
+	assert.Nil(t, revoked.ExternalKeyPlaintext)
 }
 
 func TestExternalChannelKeyRevealRateLimit(t *testing.T) {
@@ -253,31 +253,39 @@ func TestExternalChannelKeyRevealRateLimit(t *testing.T) {
 	assert.NotContains(t, limited.Body.String(), key)
 }
 
-func TestExternalChannelKeyRecoveryFailsClosed(t *testing.T) {
+func TestExternalChannelKeyEncryptedRevealRequiresOriginalSecret(t *testing.T) {
 	f := newExternalKeyFixture(t)
-	common.CryptoSecretConfigured = false
-	w := f.request("POST", "/api/channel/external-keys", "issuer-pat", fmt.Sprintf(`{"name":"partner","channel_id":%d}`, f.channel.Id))
-	require.Contains(t, w.Body.String(), `"success":false`)
-	var count int64
-	require.NoError(t, model.DB.Model(&model.Token{}).Count(&count).Error)
-	require.Zero(t, count)
-	common.CryptoSecretConfigured = true
+	common.CryptoSecret, common.CryptoSecretConfigured = "external-key-test-secret", true
 	key := f.issue(t, true)
 	f.issue(t, true)
 	var tokens []model.Token
 	require.NoError(t, model.DB.Order("id").Find(&tokens).Error)
 	require.Len(t, tokens, 2)
-	revealPath := fmt.Sprintf("/api/channel/external-keys/%d/reveal", tokens[0].Id)
-	common.CryptoSecret = "different persistent secret"
+	require.NotNil(t, tokens[0].ExternalKeyCiphertext)
+	assert.Nil(t, tokens[0].ExternalKeyPlaintext, "encrypted issuance must not also persist a plaintext copy")
+	assert.NotContains(t, *tokens[0].ExternalKeyCiphertext, strings.TrimPrefix(key, "sk-ext-"))
+	const base = "/api/channel/external-keys"
+	list := f.request("GET", base, "issuer-pat", "")
+	assert.Contains(t, list.Body.String(), `"can_reveal":true`)
+	assert.NotContains(t, list.Body.String(), *tokens[0].ExternalKeyCiphertext)
+	revealPath := fmt.Sprintf("%s/%d/reveal", base, tokens[0].Id)
+	common.CryptoSecretConfigured = false
+	assert.Contains(t, f.request("GET", base, "issuer-pat", "").Body.String(), `"can_reveal":false`)
 	denied := f.request("POST", revealPath, "issuer-pat", "")
 	require.Contains(t, denied.Body.String(), `"success":false`)
 	assert.NotContains(t, denied.Body.String(), `"key":`)
+	common.CryptoSecret, common.CryptoSecretConfigured = "different persistent secret", true
+	assert.JSONEq(t, denied.Body.String(), f.request("POST", revealPath, "issuer-pat", "").Body.String())
 	common.CryptoSecret = "external-key-test-secret"
 	require.Contains(t, f.request("POST", revealPath, "issuer-pat", "").Body.String(), key)
 	// A valid envelope copied from a sibling row must not disclose either key.
 	require.NoError(t, model.DB.Model(&tokens[0]).Update("external_key_ciphertext", tokens[1].ExternalKeyCiphertext).Error)
 	assert.JSONEq(t, denied.Body.String(), f.request("POST", revealPath, "issuer-pat", "").Body.String())
 	assert.Equal(t, http.StatusOK, f.request("GET", "/v1/models", key, "").Code)
+	require.NoError(t, model.RevokeExternalChannelKey(tokens[1].Id))
+	var revoked model.Token
+	require.NoError(t, model.DB.First(&revoked, tokens[1].Id).Error)
+	assert.Nil(t, revoked.ExternalKeyCiphertext)
 }
 
 func externalKeyUpstream(t *testing.T, key, content string) *httptest.Server {

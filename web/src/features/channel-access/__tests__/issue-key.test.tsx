@@ -86,9 +86,11 @@ it('binds a disabled channel without authorizing disabled calls by default and c
     screen.getByRole('switch', { name: 'Allow calls while manually disabled' })
   ).not.toBeChecked()
   await user.click(screen.getByRole('button', { name: 'Issue external key' }))
-  expect(await screen.findByLabelText('External key')).toHaveValue(
-    'sk-ext-example'
-  )
+  const input = await screen.findByLabelText('External key')
+  expect(input).toHaveAttribute('type', 'password')
+  await user.click(screen.getByRole('button', { name: 'Show' }))
+  expect(input).toHaveAttribute('type', 'text')
+  expect(input).toHaveValue('sk-ext-example')
   expect(api.post).toHaveBeenCalledWith(
     '/api/channel/external-keys',
     { name: 'Partner A', channel_id: 7, allow_disabled: false },

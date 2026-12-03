@@ -31,10 +31,12 @@ import { revealExternalKey } from '../api'
 export function ExternalKeyDialog(props: {
   title: string
   secret: string
+  initiallyVisible?: boolean
   onClose: () => void
 }) {
   const { t } = useTranslation()
   const { copyToClipboard } = useCopyToClipboard()
+  const [visible, setVisible] = useState(props.initiallyVisible ?? false)
   const inputId = useId()
   return (
     <Dialog
@@ -49,13 +51,26 @@ export function ExternalKeyDialog(props: {
     >
       <div className='space-y-3'>
         <Label htmlFor={inputId}>{t('External key')}</Label>
-        <Input
-          id={inputId}
-          readOnly
-          value={props.secret}
-          className='font-mono'
-          onFocus={(e) => e.target.select()}
-        />
+        <div className='flex items-center gap-2'>
+          <Input
+            id={inputId}
+            type={visible ? 'text' : 'password'}
+            readOnly
+            autoComplete='off'
+            spellCheck={false}
+            value={props.secret}
+            className='min-w-0 font-mono'
+            onFocus={(e) => e.target.select()}
+          />
+          <Button
+            type='button'
+            variant='outline'
+            aria-controls={inputId}
+            onClick={() => setVisible(!visible)}
+          >
+            {visible ? t('Hide') : t('Show')}
+          </Button>
+        </div>
         <div className='flex justify-end gap-2'>
           <Button variant='outline' onClick={props.onClose}>
             {t('Close')}
@@ -96,6 +111,7 @@ export function RevealExternalKey(props: { id: number; name: string }) {
         <ExternalKeyDialog
           title={`#${props.id} · ${props.name}`}
           secret={secret}
+          initiallyVisible
           onClose={() => setSecret('')}
         />
       )}
