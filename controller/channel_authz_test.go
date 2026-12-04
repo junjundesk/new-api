@@ -62,6 +62,8 @@ func TestChannelFallbackCRUDKeepsCredentialWriteOnly(t *testing.T) {
 
 	const firstURL, secondURL = "https://first.example", "https://second.example/api"
 	input := gin.H{"name": "source", "type": 1, "group": "default", "models": "model-a", "tag": "fallback", "key": "primary-secret", "fallback_enabled": true, "fallback_base_url": firstURL + "/"}
+	const mapping = `{"model-a":"backup-alias"}`
+	input["fallback_model_mapping"] = mapping
 	add := gin.H{"mode": "single", "channel": input}
 	call(http.MethodPost, "/", "root", add, false)
 	input["fallback_key"] = initial
@@ -75,14 +77,15 @@ func TestChannelFallbackCRUDKeepsCredentialWriteOnly(t *testing.T) {
 		data := call(http.MethodGet, path, "admin", nil, true)
 		assert.Contains(t, string(data), `"fallback_enabled":true`)
 		assert.Contains(t, string(data), firstURL)
+		assert.Contains(t, string(data), "backup-alias")
 		assert.NotContains(t, string(data), "primary-secret")
 	}
 
 	// Permission to edit routing fields alone does not grant authority over
 	// fallback. Round-tripping the public state and a blank key remains allowed.
 	call(http.MethodPut, "/", "admin", gin.H{"id": id, "name": "renamed"}, true)
-	call(http.MethodPut, "/", "admin", gin.H{"id": id, "remark": "safe", "fallback_enabled": true, "fallback_base_url": firstURL, "fallback_key": ""}, true)
-	for _, change := range []gin.H{{"fallback_key": rotated}, {"fallback_key": initial}, {"fallback_base_url": secondURL}, {"fallback_enabled": false}} {
+	call(http.MethodPut, "/", "admin", gin.H{"id": id, "remark": "safe", "fallback_enabled": true, "fallback_base_url": firstURL, "fallback_key": "", "fallback_model_mapping": ` {"model-a" : "backup-alias"} `}, true)
+	for _, change := range []gin.H{{"fallback_key": rotated}, {"fallback_key": initial}, {"fallback_base_url": secondURL}, {"fallback_model_mapping": ""}, {"fallback_enabled": false}} {
 		change["id"] = id
 		call(http.MethodPut, "/", "admin", change, false)
 	}
@@ -91,8 +94,12 @@ func TestChannelFallbackCRUDKeepsCredentialWriteOnly(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, secondURL, stored.FallbackBaseURL)
 	assert.Equal(t, initial, stored.FallbackKey)
+	assert.Equal(t, mapping, stored.FallbackModelMapping)
 	assert.Equal(t, "renamed", stored.Name)
-	call(http.MethodPut, "/", "root", gin.H{"id": id, "fallback_key": rotated}, true)
+	call(http.MethodPut, "/", "root", gin.H{"id": id, "fallback_model_mapping": `{"model-a":["backup"]}`}, false)
+	cleared := call(http.MethodPut, "/", "root", gin.H{"id": id, "fallback_model_mapping": "{}"}, true)
+	assert.Contains(t, string(cleared), `"fallback_model_mapping":""`)
+	call(http.MethodPut, "/", "root", gin.H{"id": id, "fallback_key": rotated, "fallback_model_mapping": mapping}, true)
 	call(http.MethodPut, "/", "root", gin.H{"id": id, "fallback_base_url": "", "name": "invalid edit"}, false)
 	call(http.MethodPut, "/", "root", gin.H{"id": id, "fallback_enabled": nil}, false)
 	call(http.MethodPut, "/", "root", gin.H{"id": id, "type": 14}, false) // no silent reuse across providers
@@ -109,6 +116,7 @@ func TestChannelFallbackCRUDKeepsCredentialWriteOnly(t *testing.T) {
 	assert.False(t, stored.FallbackEnabled)
 	assert.Empty(t, stored.FallbackBaseURL)
 	assert.Empty(t, stored.FallbackKey)
+	assert.Empty(t, stored.FallbackModelMapping)
 	assert.Equal(t, "primary-secret", stored.Key)
 
 	// Old rows have NULLs in the added columns. An edit response must still

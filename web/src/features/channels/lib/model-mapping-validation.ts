@@ -248,9 +248,47 @@ export function validateModelMappingJson(modelMapping: string): {
   }
 }
 
+// Unlike primary candidate lists, an endpoint override names exactly one
+// upstream model. Sort by source so JSON formatting or row order isn't an edit.
+export function parseFallbackModelMapping(
+  raw?: string | null
+): Record<string, string> | null {
+  if (!raw?.trim()) return {}
+  try {
+    const object: unknown = JSON.parse(raw)
+    if (!object || typeof object !== 'object' || Array.isArray(object)) {
+      return null
+    }
+    const entries: [string, string][] = []
+    const seen = new Set<string>()
+    for (const [key, value] of Object.entries(object)) {
+      if (typeof value !== 'string') return null
+      const source = key.trim()
+      const target = value.trim()
+      if (
+        !source ||
+        !target ||
+        seen.has(source) ||
+        source.slice(0, -1).includes('*') ||
+        target.includes('*') ||
+        !isUsableModelName(source) ||
+        !isUsableModelName(target)
+      ) {
+        return null
+      }
+      seen.add(source)
+      entries.push([source, target])
+    }
+    entries.sort(([a], [b]) => a.localeCompare(b))
+    return Object.fromEntries(entries)
+  } catch {
+    return null
+  }
+}
+
 function isUsableModelName(name: string): boolean {
-  if (name.length > 255) return false
-  return !/\s/.test(name)
+  if ([...name].length > 255) return false
+  return !/[\s\p{Cc}]/u.test(name)
 }
 
 /**

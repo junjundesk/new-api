@@ -51,6 +51,7 @@ const SENSITIVE_UPDATE_FIELDS = [
   'fallback_enabled',
   'fallback_base_url',
   'fallback_key',
+  'fallback_model_mapping',
   'openai_organization',
   'param_override',
   'header_override',

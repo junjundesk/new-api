@@ -101,6 +101,37 @@ func NormalizeChannelModelMappingString(raw string) (string, error) {
 	return string(data), nil
 }
 
+// NormalizeFallbackModelMapping validates one literal upstream model per source.
+// Unlike the primary mapping, these values are not chains or candidate lists.
+func NormalizeFallbackModelMapping(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "", nil
+	}
+	var entries map[string]string
+	if err := common.UnmarshalJsonStr(raw, &entries); err != nil || entries == nil {
+		return "", fmt.Errorf("fallback_model_mapping must be a JSON object of model names")
+	}
+	if len(entries) == 0 {
+		return "", nil
+	}
+	normalized := make(map[string]string, len(entries))
+	for source, target := range entries {
+		source, target = strings.TrimSpace(source), strings.TrimSpace(target)
+		if !isValidChannelModelMappingName(source) || strings.Contains(strings.TrimSuffix(source, "*"), "*") {
+			return "", fmt.Errorf("fallback_model_mapping requires a valid source model or trailing wildcard")
+		}
+		if !isValidChannelModelMappingName(target) || strings.Contains(target, "*") {
+			return "", fmt.Errorf("fallback_model_mapping requires an exact upstream model name for %q", source)
+		}
+		if _, exists := normalized[source]; exists {
+			return "", fmt.Errorf("fallback_model_mapping has duplicate source %q", source)
+		}
+		normalized[source] = target
+	}
+	data, err := common.Marshal(normalized)
+	return string(data), err
+}
+
 // normalizeModelMappingCandidates converts one raw mapping value into a
 // trimmed, de-duplicated candidate list.
 func normalizeModelMappingCandidates(rawTarget any) ([]string, error) {

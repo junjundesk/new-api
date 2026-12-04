@@ -156,7 +156,9 @@ it('turning off a saved fallback warns about removal and sends no credential, ev
   )
   expect(screen.queryByLabelText('Fallback credential')).not.toBeInTheDocument()
   expect(
-    screen.getByText('Saving with fallback off removes its URL and credential.')
+    screen.getByText(
+      'Saving with fallback off removes its URL, credential, and model mappings.'
+    )
   ).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Update Channel' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
@@ -167,7 +169,11 @@ it('turning off a saved fallback warns about removal and sends no credential, ev
 
 it('locks fallback controls without sensitive-write permission but allows an unrelated edit without sending fallback data', async () => {
   const { user, put } = await editChannel(
-    { fallback_enabled: true, fallback_base_url: 'https://saved.example' },
+    {
+      fallback_enabled: true,
+      fallback_base_url: 'https://saved.example',
+      fallback_model_mapping: '{"model-a":"endpoint-only"}',
+    },
     false
   )
   expect(
@@ -177,6 +183,9 @@ it('locks fallback controls without sensitive-write permission but allows an unr
     screen.getByRole('textbox', { name: 'Fallback base URL' })
   ).toBeDisabled()
   expect(screen.getByLabelText('Fallback credential')).toBeDisabled()
+  expect(
+    await screen.findByRole('textbox', { name: 'Fallback endpoint model' })
+  ).toBeDisabled()
   await user.type(screen.getByRole('textbox', { name: 'Name *' }), ' renamed')
   await user.click(screen.getByRole('button', { name: 'Update Channel' }))
   await waitFor(() => expect(put).toHaveBeenCalled())
@@ -184,6 +193,54 @@ it('locks fallback controls without sensitive-write permission but allows an unr
   expect(put.mock.calls[0][1]).not.toHaveProperty('fallback_enabled')
   expect(put.mock.calls[0][1]).not.toHaveProperty('fallback_base_url')
   expect(put.mock.calls[0][1]).not.toHaveProperty('fallback_key')
+})
+
+it('adds a model only on the fallback endpoint without rewriting primary candidates', async () => {
+  const primary = '{"model-a":["primary-id","backup-id"]}'
+  const { user, put } = await editChannel({
+    model_mapping: primary,
+    fallback_enabled: true,
+    fallback_base_url: 'https://saved.example',
+  })
+  const add = await screen.findByRole('button', {
+    name: 'Add fallback endpoint model',
+  })
+  add.focus()
+  await user.keyboard('{Enter}')
+  await user.type(
+    screen.getByRole('textbox', { name: 'Fallback endpoint model' }),
+    'endpoint-id'
+  )
+  expect(
+    screen.queryByRole('button', { name: 'Add fallback endpoint model' })
+  ).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  expect(put.mock.calls[0][1]).toMatchObject({
+    model_mapping: primary,
+    fallback_model_mapping: '{"model-a":"endpoint-id"}',
+  })
+})
+
+it('removes the last endpoint-only mapping without creating a primary mapping', async () => {
+  const { user, put } = await editChannel({
+    fallback_enabled: true,
+    fallback_base_url: 'https://saved.example',
+    fallback_model_mapping: '{"model-a":"endpoint-id"}',
+  })
+  expect(
+    await screen.findByRole('textbox', { name: 'Fallback endpoint model' })
+  ).toHaveValue('endpoint-id')
+  expect(screen.getByLabelText('Replacement Model')).toHaveValue('')
+  await user.click(
+    screen.getByRole('button', { name: 'Remove fallback endpoint model' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  expect(put.mock.calls[0][1]).toMatchObject({
+    model_mapping: '',
+    fallback_model_mapping: '{}',
+  })
 })
 
 it('exposes the Chinese operator labels for the switch, endpoint and credential', async () => {

@@ -1,10 +1,95 @@
 package common
 
 import (
+	"bytes"
+	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
+	"net/url"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/gin-gonic/gin"
+	"github.com/tidwall/sjson"
 )
+
+// NewPassthroughBody preserves provider-specific fields when the fallback endpoint
+// needs a different model. The cached client body and Content-Type belong to all
+// attempts and must not be replaced. Native Gemini carries its model in the URL.
+func NewPassthroughBody(c *gin.Context, info *RelayInfo) (io.Reader, error) {
+	storage, err := common.GetBodyStorage(c)
+	if err != nil {
+		return nil, err
+	}
+	if !info.FallbackModelOverride {
+		return common.NewReplayableBodyReader(storage), nil
+	}
+	contentType := c.ContentType()
+	if contentType != "multipart/form-data" {
+		data, err := storage.Bytes()
+		if err != nil {
+			return nil, err
+		}
+		if contentType == "application/x-www-form-urlencoded" {
+			fields, err := url.ParseQuery(string(data))
+			if err != nil {
+				return nil, err
+			}
+			fields.Set("model", info.UpstreamModelName)
+			return strings.NewReader(fields.Encode()), nil
+		}
+		updated, err := sjson.SetBytes(data, "model", info.UpstreamModelName)
+		if err != nil {
+			return nil, err
+		}
+		return bytes.NewReader(updated), nil
+	}
+
+	// Preserve the original boundary, part headers, filenames and unknown parts.
+	// Re-encoding through a provider's image DTO can discard extra attachments.
+	_, params, err := mime.ParseMediaType(c.GetHeader("Content-Type"))
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	if err := writer.SetBoundary(params["boundary"]); err != nil {
+		return nil, fmt.Errorf("invalid multipart boundary: %w", err)
+	}
+	if err := writer.WriteField("model", info.UpstreamModelName); err != nil {
+		return nil, err
+	}
+	raw, err := storage.NewReader()
+	if err != nil {
+		return nil, err
+	}
+	defer raw.Close()
+	reader := multipart.NewReader(raw, writer.Boundary())
+	for {
+		part, err := reader.NextRawPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if part.FormName() == "model" && part.FileName() == "" {
+			continue
+		}
+		dst, err := writer.CreatePart(part.Header)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := io.Copy(dst, part); err != nil {
+			return nil, err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	return &buf, nil
+}
 
 // NewOutboundJSONBody wraps the already-marshaled upstream request body into a
 // BodyStorage. When disk cache is enabled and the payload exceeds the configured

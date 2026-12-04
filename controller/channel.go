@@ -546,6 +546,13 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 				return fmt.Errorf("模型名称过长: %s", m)
 			}
 		}
+	} else if channel.FallbackModelMapping != "" {
+		// Compare normalized public values so an unchanged mapping is not a sensitive edit.
+		mapping, err := model.NormalizeFallbackModelMapping(channel.FallbackModelMapping)
+		if err != nil {
+			return err
+		}
+		channel.FallbackModelMapping = mapping
 	}
 
 	// VertexAI 特殊校验
@@ -1060,7 +1067,7 @@ func (channel *PatchChannel) fallbackPatch(origin *model.Channel, fields map[str
 	if _, ok := fields["fallback_enabled"]; ok {
 		patch.Enabled = &channel.FallbackEnabled
 		if !channel.FallbackEnabled {
-			if origin.FallbackEnabled || origin.FallbackBaseURL != "" || origin.FallbackKey != "" {
+			if origin.FallbackEnabled || origin.FallbackBaseURL != "" || origin.FallbackKey != "" || origin.FallbackModelMapping != "" {
 				return &patch
 			}
 			return nil
@@ -1075,7 +1082,10 @@ func (channel *PatchChannel) fallbackPatch(origin *model.Channel, fields map[str
 	if _, ok := fields["fallback_key"]; ok {
 		patch.Key = strings.TrimSpace(channel.FallbackKey)
 	}
-	if patch.BaseURL != nil || patch.Key != "" || (patch.Enabled != nil && *patch.Enabled != origin.FallbackEnabled) {
+	if _, ok := fields["fallback_model_mapping"]; ok && channel.FallbackModelMapping != origin.FallbackModelMapping {
+		patch.ModelMapping = &channel.FallbackModelMapping
+	}
+	if patch.BaseURL != nil || patch.Key != "" || patch.ModelMapping != nil || (patch.Enabled != nil && *patch.Enabled != origin.FallbackEnabled) {
 		return &patch
 	}
 	return nil
@@ -1110,7 +1120,7 @@ func UpdateChannel(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
-	for _, field := range []string{"fallback_enabled", "fallback_base_url", "fallback_key"} {
+	for _, field := range []string{"fallback_enabled", "fallback_base_url", "fallback_key", "fallback_model_mapping"} {
 		if value, present := requestData[field]; present && value == nil {
 			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 			return
@@ -1305,6 +1315,9 @@ func UpdateChannel(c *gin.Context) {
 	}
 	if channel.FallbackKey != originChannel.FallbackKey {
 		changedFields = append(changedFields, "fallback_key")
+	}
+	if channel.FallbackModelMapping != originChannel.FallbackModelMapping {
+		changedFields = append(changedFields, "fallback_model_mapping")
 	}
 	recordManageAudit(c, "channel.update", map[string]interface{}{
 		"id":             channel.Id,

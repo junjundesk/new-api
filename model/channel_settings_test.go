@@ -66,7 +66,7 @@ func TestChannelFallbackEndpointValidation(t *testing.T) {
 
 func TestChannelFallbackSurvivesRedactedAndStaleSaves(t *testing.T) {
 	oldCache := common.MemoryCacheEnabled
-	channel := &Channel{Type: constant.ChannelTypeOpenAI, Name: "fallback-storage", Group: "default", Models: "fallback-model", Key: "primary-secret", FallbackEnabled: true, FallbackBaseURL: "https://old.example", FallbackKey: "old-backup-secret"}
+	channel := &Channel{Type: constant.ChannelTypeOpenAI, Name: "fallback-storage", Group: "default", Models: "fallback-model", Key: "primary-secret", FallbackEnabled: true, FallbackBaseURL: "https://old.example", FallbackKey: "old-backup-secret", FallbackModelMapping: `{"fallback-model":"old-model"}`}
 	require.NoError(t, channel.Insert())
 	t.Cleanup(func() { require.NoError(t, channel.Delete()); InitChannelCache(); common.MemoryCacheEnabled = oldCache })
 
@@ -83,8 +83,8 @@ func TestChannelFallbackSurvivesRedactedAndStaleSaves(t *testing.T) {
 	assert.NotContains(t, string(fullJSON), `"fallback_key"`)
 
 	patch := Channel{Id: channel.Id}
-	const url, key = "https://new.example", "rotated-backup-secret"
-	require.NoError(t, patch.UpdateWithFallback(&ChannelFallbackPatch{BaseURL: common.GetPointer(url), Key: key}))
+	const url, key, mapping = "https://new.example", "rotated-backup-secret", `{"fallback-model":"new-model"}`
+	require.NoError(t, patch.UpdateWithFallback(&ChannelFallbackPatch{BaseURL: common.GetPointer(url), Key: key, ModelMapping: common.GetPointer(mapping)}))
 	redacted.Name = "edited without keys"
 	require.NoError(t, redacted.Save())
 	require.NoError(t, channel.SaveWithoutKey()) // even a fully loaded, now stale snapshot
@@ -97,6 +97,7 @@ func TestChannelFallbackSurvivesRedactedAndStaleSaves(t *testing.T) {
 		assert.True(t, enabled)
 		assert.Equal(t, url, baseURL)
 		assert.Equal(t, key, credential)
+		assert.Equal(t, mapping, selected.FallbackModelMapping)
 		assert.Equal(t, "primary-secret", selected.Key)
 	}
 }

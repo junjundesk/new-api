@@ -89,6 +89,53 @@ describe('channel fallback configuration', () => {
     expect(update).not.toHaveProperty('fallback_key')
   })
 
+  it('creates an endpoint-only wildcard mapping without adding primary candidates', () => {
+    const form = channelFormSchema.parse({
+      ...enabledForm,
+      fallback_model_mapping: '{"model-*":"deployment"}',
+    })
+    const created = transformFormDataToCreatePayload(form).channel
+    expect(created.fallback_model_mapping).toBe('{"model-*":"deployment"}')
+    expect(created.model_mapping).toBeNull()
+  })
+
+  it('does not send unchanged mappings after reformatting, or disabled mapping drafts', () => {
+    const detail = {
+      ...savedChannel,
+      fallback_model_mapping: '{"a":"up-a","b":"up-b"}',
+    }
+    const form = {
+      ...transformChannelToFormDefaults(detail),
+      fallback_model_mapping: '{ "b":"up-b", "a":"up-a" }',
+    }
+    expect(
+      transformFormDataToUpdatePayload(form, 7, detail)
+    ).not.toHaveProperty('fallback_model_mapping')
+    const disabled = channelFormSchema.parse({
+      ...form,
+      fallback_enabled: false,
+      fallback_model_mapping: 'invalid draft',
+    })
+    expect(
+      transformFormDataToUpdatePayload(disabled, 7, detail)
+    ).not.toHaveProperty('fallback_model_mapping')
+  })
+
+  it.each([
+    '{"model":["a","b"]}',
+    '{"model":" "}',
+    '{"model":"a b"}',
+    '{"model":"a*"}',
+    '{"mo*del":"a"}',
+    '{"":"a"}',
+  ])('rejects invalid endpoint mapping %s before save', (raw) => {
+    const result = channelFormSchema.safeParse({
+      ...enabledForm,
+      fallback_model_mapping: raw,
+    })
+    expect(result.error?.issues[0].path).toEqual(['fallback_model_mapping'])
+  })
+
   it('updates the URL on a saved fallback without resending either credential', () => {
     const form = createChannelFormSchema(
       transformChannelToFormDefaults(savedChannel)

@@ -76,20 +76,21 @@ func channelHasSensitiveChanges(channel *PatchChannel, origin *model.Channel, re
 // channelHasSensitiveChanges compares other sensitive fields. This set
 // excludes classified fields from the fail-closed scan for unknown fields.
 var channelSensitiveFields = map[string]struct{}{
-	"type":                {},
-	"key":                 {},
-	"base_url":            {},
-	"base_urls":           {},
-	"fallback_enabled":    {},
-	"fallback_base_url":   {},
-	"fallback_key":        {},
-	"openai_organization": {},
-	"header_override":     {},
-	"param_override":      {},
-	"setting":             {},
-	"other":               {},
-	"settings":            {},
-	"key_mode":            {},
+	"type":                   {},
+	"key":                    {},
+	"base_url":               {},
+	"base_urls":              {},
+	"fallback_enabled":       {},
+	"fallback_base_url":      {},
+	"fallback_key":           {},
+	"fallback_model_mapping": {},
+	"openai_organization":    {},
+	"header_override":        {},
+	"param_override":         {},
+	"setting":                {},
+	"other":                  {},
+	"settings":               {},
+	"key_mode":               {},
 }
 
 // channelOperationalFields lists fields managed by operation endpoints instead

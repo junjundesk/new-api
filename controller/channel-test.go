@@ -463,8 +463,9 @@ func probeChannelEndpoint(c *gin.Context, w *httptest.ResponseRecorder, channel 
 	var httpResp *http.Response
 	if resp != nil {
 		httpResp = resp.(*http.Response)
-		if httpResp.StatusCode != http.StatusOK {
-			err := service.RelayErrorHandler(c.Request.Context(), httpResp, true)
+		createdImage := httpResp.StatusCode == http.StatusCreated && info.ApiType == constant.APITypeReplicate && relayFormat == types.RelayFormatOpenAIImage
+		if httpResp.StatusCode != http.StatusOK && !createdImage {
+			err := service.RejectedUpstreamResponse(c.Request.Context(), info, httpResp, true)
 			common.SysError(fmt.Sprintf(
 				"channel test bad response: channel_id=%d name=%s type=%d model=%s endpoint_type=%s status=%d err=%v",
 				channel.Id,

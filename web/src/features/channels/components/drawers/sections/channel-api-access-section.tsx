@@ -67,7 +67,9 @@ export function ChannelApiAccessSection(props: ChannelApiAccessSectionProps) {
     description = t('Fallback is unavailable for this channel type.')
   }
   if (props.hasSavedFallback && !enabled) {
-    description = t('Saving with fallback off removes its URL and credential.')
+    description = t(
+      'Saving with fallback off removes its URL, credential, and model mappings.'
+    )
   }
   let credentialPrompt = t(getKeyPromptForType(type))
   if (vertexJson) {

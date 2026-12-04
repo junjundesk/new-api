@@ -56,15 +56,18 @@ type ResponsesUsageInfo struct {
 }
 
 type ChannelMeta struct {
-	ChannelType          int
-	ChannelId            int
-	ChannelIsMultiKey    bool
-	ChannelMultiKeyIndex int
-	ChannelBaseUrl       string
-	UsingChannelFallback bool
+	ChannelType           int
+	ChannelId             int
+	ChannelIsMultiKey     bool
+	ChannelMultiKeyIndex  int
+	ChannelBaseUrl        string
+	UsingChannelFallback  bool
+	FallbackModelOverride bool // this attempt matched an explicit endpoint-specific model name
 	// First upstream HTTP status, before status mappings. An accepted request
 	// must not be replayed because a later read or poll failed.
-	UpstreamStatusCode   int
+	UpstreamStatusCode     int
+	UpstreamStatusRejected bool // handler rejected that status before parsing any result
+
 	ApiType              int
 	ApiVersion           string
 	ApiKey               string
@@ -904,6 +907,8 @@ func (info *RelayInfo) HasSendResponse() bool {
 type TaskRelayInfo struct {
 	Action       string
 	OriginTaskID string
+	// A follow-up on a fallback task must use the model that accepted its parent.
+	OriginTaskUpstreamModel string
 	// PublicTaskID 是提交时预生成的 task_xxxx 格式公开 ID，
 	// 供 DoResponse 在返回给客户端时使用（避免暴露上游真实 ID）。
 	PublicTaskID string

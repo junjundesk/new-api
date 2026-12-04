@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	hostcommon "github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -26,8 +28,11 @@ func ModelMappedHelper(c *gin.Context, info *common.RelayInfo, request dto.Reque
 		info.ChannelMeta = &common.ChannelMeta{}
 	}
 
+	if err := ApplyChannelFallbackModel(c, info); err != nil {
+		return err
+	}
 	modelMapping := c.GetString("model_mapping")
-	if modelMapping != "" && modelMapping != "{}" {
+	if !info.FallbackModelOverride && modelMapping != "" && modelMapping != "{}" {
 		modelMap, err := model.ParseChannelModelMapping(modelMapping)
 		if err != nil {
 			return fmt.Errorf("unmarshal_model_mapping_failed")
@@ -49,6 +54,29 @@ func ModelMappedHelper(c *gin.Context, info *common.RelayInfo, request dto.Reque
 	return nil
 }
 
+// ApplyChannelFallbackModel overrides the wire model only on the backup endpoint.
+// Match the client-facing source, not the primary's mapped name. The backup
+// target is literal: it must not chain through mappings or advance candidates.
+func ApplyChannelFallbackModel(c *gin.Context, info *common.RelayInfo) error {
+	if !info.UsingChannelFallback {
+		return nil
+	}
+	ch, _ := hostcommon.GetContextKeyType[*model.Channel](c, constant.ContextKeySelectedChannel)
+	if ch == nil || ch.FallbackModelMapping == "" {
+		return nil
+	}
+	var mapping map[string]string
+	if err := hostcommon.UnmarshalJsonStr(ch.FallbackModelMapping, &mapping); err != nil {
+		return errors.New("invalid fallback_model_mapping")
+	}
+	if target, ok := lookupModelMapping(mapping, info.OriginModelName); ok {
+		info.UpstreamModelName = target
+		info.IsModelMapped = target != info.OriginModelName
+		info.FallbackModelOverride = true
+	}
+	return nil
+}
+
 // resolveMappedModel picks the upstream model for this attempt from the
 // channel mapping and records candidate progress on info.
 func resolveMappedModel(info *common.RelayInfo, modelMap model.ChannelModelMapping) (string, bool, error) {
@@ -59,7 +87,7 @@ func resolveMappedModel(info *common.RelayInfo, modelMap model.ChannelModelMappi
 	currentModel := info.OriginModelName
 	visitedModels := map[string]bool{currentModel: true}
 	for {
-		candidates, exists := findModelMappingCandidates(modelMap, currentModel)
+		candidates, exists := lookupModelMapping(modelMap, currentModel)
 		if !exists {
 			break
 		}
@@ -87,34 +115,20 @@ func resolveMappedModel(info *common.RelayInfo, modelMap model.ChannelModelMappi
 	return currentModel, currentModel != info.OriginModelName, nil
 }
 
-// findModelMappingCandidates returns the candidates for modelName. An exact
-// source entry wins; otherwise the longest matching trailing-wildcard source
-// ("claude-sonnet-*") is used, so Claude Code's versioned model names resolve
-// through one wildcard entry.
-func findModelMappingCandidates(modelMap model.ChannelModelMapping, modelName string) ([]string, bool) {
-	if candidates, exists := modelMap[modelName]; exists && len(candidates) > 0 {
-		return candidates, true
+// Both endpoints prefer an exact source model, then the longest matching prefix.
+func lookupModelMapping[T any](mapping map[string]T, modelName string) (T, bool) {
+	if target, ok := mapping[modelName]; ok {
+		return target, true
 	}
-
-	bestPrefixLength := -1
-	var bestCandidates []string
-	for source, candidates := range modelMap {
-		if len(candidates) == 0 || !strings.HasSuffix(source, "*") {
-			continue
-		}
-		prefix := strings.TrimSuffix(source, "*")
-		if !strings.HasPrefix(modelName, prefix) {
-			continue
-		}
-		if len(prefix) > bestPrefixLength {
-			bestPrefixLength = len(prefix)
-			bestCandidates = candidates
+	var best T
+	length := -1
+	for source, target := range mapping {
+		prefix, wildcard := strings.CutSuffix(source, "*")
+		if wildcard && len(prefix) > length && strings.HasPrefix(modelName, prefix) {
+			best, length = target, len(prefix)
 		}
 	}
-	if bestPrefixLength >= 0 {
-		return bestCandidates, true
-	}
-	return nil, false
+	return best, length >= 0
 }
 
 // selectModelCandidate returns the candidate for the current attempt and

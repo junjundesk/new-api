@@ -50,6 +50,7 @@ export const channelSchema = z.object({
   base_urls: z.array(z.string()).nullish(),
   fallback_enabled: z.boolean().optional(),
   fallback_base_url: z.string().nullish(),
+  fallback_model_mapping: z.string().nullish(),
   other: z.string().default(''),
   balance: z.number().default(0), // in USD
   balance_updated_time: z.number(),
@@ -379,6 +380,7 @@ export interface ChannelFormData {
   fallback_enabled?: boolean
   fallback_base_url?: string
   fallback_key?: string
+  fallback_model_mapping?: string
   key: string
   openai_organization?: string
   models: string

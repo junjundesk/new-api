@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -100,6 +101,13 @@ func truncateErrorBody(body string, limit int) string {
 		cut--
 	}
 	return body[:cut] + "... [truncated]"
+}
+
+// RejectedUpstreamResponse records a rejection by the endpoint's HTTP status
+// contract. A later decode/poll failure is not a reason to replay a 2xx request.
+func RejectedUpstreamResponse(ctx context.Context, info *relaycommon.RelayInfo, resp *http.Response, showBodyWhenFail bool) *types.NewAPIError {
+	info.UpstreamStatusRejected = info.UpstreamStatusCode == resp.StatusCode
+	return RelayErrorHandler(ctx, resp, showBodyWhenFail)
 }
 
 func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFail bool) (newApiErr *types.NewAPIError) {

@@ -39,16 +39,17 @@ type Channel struct {
 	BaseURLs           []string `json:"base_urls" gorm:"type:text;serializer:json"`
 	// General saves (including redacted/stale Channel instances) must not write
 	// any part of this tuple. Only an explicit fallback update may replace it.
-	FallbackEnabled    bool    `json:"fallback_enabled" gorm:"<-:create"`
-	FallbackBaseURL    string  `json:"fallback_base_url" gorm:"<-:create;type:text"`
-	FallbackKey        string  `json:"-" gorm:"<-:create;type:text"`
-	Other              string  `json:"other"`
-	Balance            float64 `json:"balance"` // in USD
-	BalanceUpdatedTime int64   `json:"balance_updated_time" gorm:"bigint"`
-	Models             string  `json:"models"`
-	Group              string  `json:"group" gorm:"type:varchar(64);default:'default'"`
-	UsedQuota          int64   `json:"used_quota" gorm:"bigint;default:0"`
-	ModelMapping       *string `json:"model_mapping" gorm:"type:text"`
+	FallbackEnabled      bool    `json:"fallback_enabled" gorm:"<-:create"`
+	FallbackBaseURL      string  `json:"fallback_base_url" gorm:"<-:create;type:text"`
+	FallbackKey          string  `json:"-" gorm:"<-:create;type:text"`
+	FallbackModelMapping string  `json:"fallback_model_mapping" gorm:"<-:create;type:text"`
+	Other                string  `json:"other"`
+	Balance              float64 `json:"balance"` // in USD
+	BalanceUpdatedTime   int64   `json:"balance_updated_time" gorm:"bigint"`
+	Models               string  `json:"models"`
+	Group                string  `json:"group" gorm:"type:varchar(64);default:'default'"`
+	UsedQuota            int64   `json:"used_quota" gorm:"bigint;default:0"`
+	ModelMapping         *string `json:"model_mapping" gorm:"type:text"`
 	//MaxInputTokens     *int    `json:"max_input_tokens" gorm:"default:0"`
 	StatusCodeMapping *string `json:"status_code_mapping" gorm:"type:varchar(1024);default:''"`
 	Priority          *int64  `json:"priority" gorm:"bigint;default:0"`
@@ -536,7 +537,7 @@ func (channel *Channel) GetFallbackEndpoint() (baseURL, key string, enabled bool
 // Errors must not include the submitted URL or any part of the credential.
 func (channel *Channel) NormalizeFallbackEndpoint() error {
 	if !channel.FallbackEnabled {
-		channel.FallbackBaseURL, channel.FallbackKey = "", ""
+		channel.FallbackBaseURL, channel.FallbackKey, channel.FallbackModelMapping = "", "", ""
 		return nil
 	}
 	switch channel.Type {
@@ -597,7 +598,11 @@ func (channel *Channel) NormalizeFallbackEndpoint() error {
 			return fmt.Errorf("fallback_key must contain a credential object with a non-empty %s", field)
 		}
 	}
-	channel.FallbackBaseURL, channel.FallbackKey = baseURL, key
+	mapping, err := NormalizeFallbackModelMapping(channel.FallbackModelMapping)
+	if err != nil {
+		return err
+	}
+	channel.FallbackBaseURL, channel.FallbackKey, channel.FallbackModelMapping = baseURL, key, mapping
 	return nil
 }
 
@@ -655,9 +660,10 @@ func (channel *Channel) Insert() error {
 // ChannelFallbackPatch distinguishes an explicit disable/empty URL from an
 // omitted field. A blank key is never a request to clear an enabled credential.
 type ChannelFallbackPatch struct {
-	Enabled *bool
-	BaseURL *string
-	Key     string `json:"-"`
+	Enabled      *bool
+	BaseURL      *string
+	Key          string `json:"-"`
+	ModelMapping *string
 }
 
 func (channel *Channel) Update() error {
@@ -685,8 +691,8 @@ func (channel *Channel) UpdateWithFallback(fallback *ChannelFallbackPatch) error
 				next.FallbackKey = ""
 			}
 			if fallback != nil {
-				if !next.FallbackEnabled && fallback.Enabled == nil && (fallback.Key != "" || fallback.BaseURL != nil) {
-					return errors.New("enable fallback before setting its URL or credential")
+				if !next.FallbackEnabled && fallback.Enabled == nil && (fallback.Key != "" || fallback.BaseURL != nil || fallback.ModelMapping != nil) {
+					return errors.New("enable fallback before setting its URL, credential or model mapping")
 				}
 				if fallback.Enabled != nil {
 					next.FallbackEnabled = *fallback.Enabled
@@ -697,14 +703,17 @@ func (channel *Channel) UpdateWithFallback(fallback *ChannelFallbackPatch) error
 				if key := strings.TrimSpace(fallback.Key); key != "" {
 					next.FallbackKey = key
 				}
+				if fallback.ModelMapping != nil {
+					next.FallbackModelMapping = *fallback.ModelMapping
+				}
 			}
 			if err := next.NormalizeFallbackEndpoint(); err != nil {
 				return err
 			}
-			if next.FallbackEnabled != stored.FallbackEnabled || next.FallbackBaseURL != stored.FallbackBaseURL || next.FallbackKey != stored.FallbackKey {
+			if next.FallbackEnabled != stored.FallbackEnabled || next.FallbackBaseURL != stored.FallbackBaseURL || next.FallbackKey != stored.FallbackKey || next.FallbackModelMapping != stored.FallbackModelMapping {
 				// This is the sole update path for the create-only Channel fields.
 				if err := tx.Table("channels").Where("id = ?", channel.Id).Updates(map[string]any{
-					"fallback_enabled": next.FallbackEnabled, "fallback_base_url": next.FallbackBaseURL, "fallback_key": next.FallbackKey,
+					"fallback_enabled": next.FallbackEnabled, "fallback_base_url": next.FallbackBaseURL, "fallback_key": next.FallbackKey, "fallback_model_mapping": next.FallbackModelMapping,
 				}).Error; err != nil {
 					return err
 				}

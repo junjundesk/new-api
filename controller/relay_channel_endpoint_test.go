@@ -62,7 +62,8 @@ func TestChannelEndpointFallbackBillsSelectedChannelOnce(t *testing.T) {
 		w.Header().Set(common.RequestIdKey, "primary-request")
 		status := int(primaryStatus.Load())
 		w.WriteHeader(status)
-		if status != http.StatusOK {
+		// A gateway can return a normal-looking body with a failing HTTP status.
+		if status != http.StatusOK && status != http.StatusBadGateway {
 			_, _ = io.WriteString(w, `{"error":{"message":"primary unavailable","code":"rate_limit"}}`)
 			return
 		}
@@ -97,7 +98,19 @@ data: [DONE]
 	ch.SetSetting(dto.ChannelSettings{ModelGroupRatios: map[string]*float64{product: common.GetPointer(2.0)}})
 	require.NoError(t, db.Create(&ch).Error)
 
-	for _, status := range []int{http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusOK} {
+	cases := []struct {
+		status                int
+		mapping, wantFallback string
+	}{
+		{http.StatusTooManyRequests, `{"endpoint-*":"wildcard","endpoint-test-v1":"backup-model","backup-model":"not-chained"}`, "backup-model"}, // 429 mapped to 200 still retries
+		{http.StatusBadGateway, `{"different-source":"other"}`, "upstream-model"},                                                                // unmatched: inherit primary mapping
+		{http.StatusServiceUnavailable, "", "upstream-model"},                                                                                    // legacy streaming fallback
+		{http.StatusNoContent, `{"*":"other","endpoint-*":"backup-prefix"}`, "backup-prefix"},                                                    // sync chat requires 200
+		{http.StatusOK, `{"endpoint-test-v1":"never-sent"}`, ""},
+	}
+	for _, tc := range cases {
+		status := tc.status
+		ch.FallbackModelMapping = tc.mapping
 		primaryStatus.Store(int32(status))
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
@@ -126,30 +139,37 @@ data: [DONE]
 		if status == http.StatusServiceUnavailable {
 			assert.Contains(t, recorder.Body.String(), "data: [DONE]")
 		}
-	}
-	require.Len(t, primaryCalls, 4)
-	require.Len(t, fallbackCalls, 3)
-	close(fallbackCalls)
-	for call := range fallbackCalls {
+		require.Len(t, primaryCalls, 1)
 		primaryCall := <-primaryCalls
+		assert.Equal(t, "Bearer primary-static-key", primaryCall.auth)
+		assert.Equal(t, "primary-key", primaryCall.templated)
+		var primaryBody map[string]any
+		require.NoError(t, common.UnmarshalJsonStr(primaryCall.body, &primaryBody))
+		assert.Equal(t, "upstream-model", primaryBody["model"])
+		if tc.wantFallback == "" {
+			require.Empty(t, fallbackCalls)
+			continue
+		}
+		require.Len(t, fallbackCalls, 1)
+		call := <-fallbackCalls
 		assert.Equal(t, "/backup/v1/chat/completions", call.path)
 		assert.Equal(t, "Bearer backup-key", call.auth)
 		assert.Equal(t, "backup-key", call.templated)
-		assert.Equal(t, "Bearer primary-static-key", primaryCall.auth)
-		assert.Equal(t, "primary-key", primaryCall.templated)
-		assert.JSONEq(t, primaryCall.body, call.body)
-		assert.Contains(t, call.body, `"upstream-model"`)
+		var fallbackBody map[string]any
+		require.NoError(t, common.UnmarshalJsonStr(call.body, &fallbackBody))
+		primaryBody["model"] = tc.wantFallback
+		assert.Equal(t, primaryBody, fallbackBody)
 	}
 	var rows []model.Log
 	require.NoError(t, db.Where("type = ?", model.LogTypeConsume).Order("id").Find(&rows).Error)
-	require.Len(t, rows, 4)
+	require.Len(t, rows, len(cases))
 	const charge = (10 + 4) * 2
 	for i, row := range rows {
 		assert.Equal(t, charge, row.Quota)
 		assert.Equal(t, ch.Id, row.ChannelId)
 		assert.Equal(t, product, row.ModelName)
 		assert.Equal(t, "default", row.Group)
-		if i < 3 {
+		if cases[i].wantFallback != "" {
 			assert.Contains(t, row.Other, `"channel_endpoint_fallback":true`)
 			assert.Empty(t, row.UpstreamRequestId)
 		} else {
@@ -159,10 +179,10 @@ data: [DONE]
 	require.NoError(t, db.First(&ch, ch.Id).Error)
 	require.NoError(t, db.First(&user, user.Id).Error)
 	require.NoError(t, db.First(&token, token.Id).Error)
-	assert.EqualValues(t, 4*charge, ch.UsedQuota)
-	assert.Equal(t, 4, user.RequestCount)
-	assert.Equal(t, balance-4*charge, user.Quota)
-	assert.Equal(t, balance-4*charge, token.RemainQuota)
+	assert.EqualValues(t, len(cases)*charge, ch.UsedQuota)
+	assert.Equal(t, len(cases), user.RequestCount)
+	assert.Equal(t, balance-len(cases)*charge, user.Quota)
+	assert.Equal(t, balance-len(cases)*charge, token.RemainQuota)
 }
 
 func TestChannelProbeReportsTheLastAttemptedEndpoint(t *testing.T) {
@@ -179,6 +199,10 @@ func TestChannelProbeReportsTheLastAttemptedEndpoint(t *testing.T) {
 	backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		backupCalls.Add(1)
 		assert.Equal(t, "Bearer probe-backup-key", r.Header.Get("Authorization"))
+		var request dto.GeneralOpenAIRequest
+		if assert.NoError(t, common.DecodeJson(r.Body, &request)) {
+			assert.Equal(t, "probe-backup-model", request.Model)
+		}
 		http.Error(w, "backup rejected key", http.StatusUnauthorized)
 	}))
 	t.Cleanup(backup.Close)
@@ -188,6 +212,7 @@ func TestChannelProbeReportsTheLastAttemptedEndpoint(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, result.newAPIError.StatusCode)
 	assert.Zero(t, backupCalls.Load())
 	ch.FallbackEnabled = true
+	ch.FallbackModelMapping = `{"probe-model":"probe-backup-model"}` // no primary mapping required
 	result = testChannel(context.Background(), ch, user.Id, "probe-model", "", false)
 	require.NotNil(t, result.newAPIError)
 	assert.Equal(t, http.StatusUnauthorized, result.newAPIError.StatusCode)

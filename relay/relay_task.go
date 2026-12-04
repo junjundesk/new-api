@@ -149,6 +149,7 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) (*model.Task
 
 	if originTask.PrivateData.FallbackBaseURL != "" {
 		endpoint := originTask.UpstreamEndpoint(ch)
+		info.OriginTaskUpstreamModel = originTask.Properties.UpstreamModelName
 		// ch is a fresh DB snapshot. Setting up the locked channel must not
 		// rotate or require an enabled primary key to reach a fallback parent.
 		ch.Key, ch.BaseURL, ch.BaseURLs = endpoint.Key, &endpoint.BaseURL, nil
@@ -189,7 +190,10 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo, selected *mode
 	// 2.5 应用渠道的模型映射（与同步任务对齐）
 	info.OriginModelName = modelName
 	info.UpstreamModelName = modelName
-	if err := helper.ModelMappedHelper(c, info, nil); err != nil {
+	if info.OriginTaskUpstreamModel != "" {
+		info.UpstreamModelName = info.OriginTaskUpstreamModel
+		info.IsModelMapped = info.UpstreamModelName != modelName
+	} else if err := helper.ModelMappedHelper(c, info, nil); err != nil {
 		return nil, service.TaskErrorWrapperLocal(err, "model_mapping_failed", http.StatusBadRequest)
 	}
 
@@ -268,6 +272,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo, selected *mode
 		upstreamModel, mapped := info.UpstreamModelName, info.IsModelMapped
 		info.InitChannelMeta(c)
 		info.UpstreamModelName, info.IsModelMapped = upstreamModel, mapped
+		if err := helper.ApplyChannelFallbackModel(c, info); err != nil {
+			return nil, service.TaskErrorWrapperLocal(err, "model_mapping_failed", http.StatusBadRequest)
+		}
 		adaptor = GetTaskAdaptor(platform) // do not retain primary signing credentials
 		adaptor.Init(info)
 		storage, err := common.GetBodyStorage(c)

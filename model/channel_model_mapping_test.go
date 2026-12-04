@@ -3,6 +3,7 @@ package model
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -162,6 +163,34 @@ func TestNormalizeChannelModelMappingStringRejectsUnusableNames(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := NormalizeChannelModelMappingString(tt.raw)
 			require.Error(t, err)
+		})
+	}
+}
+
+func TestNormalizeFallbackModelMapping(t *testing.T) {
+	for _, tt := range []struct {
+		raw, want string
+		invalid   bool
+	}{
+		{raw: ` { } `},
+		{raw: `{" family-* ":" backup/model-v2 "}`, want: `{"family-*":"backup/model-v2"}`},
+		{raw: `{"a":["x"]}`, invalid: true},
+		{raw: `null`, invalid: true},
+		{raw: `{"a":null}`, invalid: true},
+		{raw: `{"a":" "}`, invalid: true},
+		{raw: `{"":"x"}`, invalid: true},
+		{raw: `{"a":"bad model"}`, invalid: true},
+		{raw: `{"a":"upstream-*"}`, invalid: true},
+		{raw: `{"a":"x"," a":"y"}`, invalid: true},
+	} {
+		t.Run(tt.raw, func(t *testing.T) {
+			mapping, err := NormalizeFallbackModelMapping(tt.raw)
+			if tt.invalid {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, mapping)
 		})
 	}
 }

@@ -35,32 +35,33 @@ type channelImportEntry struct {
 // Only portable settings belong here. IDs, balances, usage, test history and
 // polling cursors are owned by the destination, never by an import document.
 type channelConfigEntry struct {
-	Name               string                `json:"name"`
-	Type               int                   `json:"type"`
-	Key                string                `json:"key"`
-	Models             string                `json:"models"`
-	Group              string                `json:"group"`
-	Status             int                   `json:"status,omitempty"`
-	BaseURL            *string               `json:"base_url,omitempty"`
-	BaseURLs           []string              `json:"base_urls,omitempty"`
-	FallbackEnabled    bool                  `json:"fallback_enabled,omitempty"`
-	FallbackBaseURL    string                `json:"fallback_base_url,omitempty"`
-	OpenAIOrganization *string               `json:"openai_organization,omitempty"`
-	TestModel          *string               `json:"test_model,omitempty"`
-	Priority           *int64                `json:"priority,omitempty"`
-	Weight             *uint                 `json:"weight,omitempty"`
-	AutoBan            *int                  `json:"auto_ban,omitempty"`
-	Tag                *string               `json:"tag,omitempty"`
-	Remark             *string               `json:"remark,omitempty"`
-	ModelMapping       *string               `json:"model_mapping,omitempty"`
-	StatusCodeMapping  *string               `json:"status_code_mapping,omitempty"`
-	ParamOverride      *string               `json:"param_override,omitempty"`
-	HeaderOverride     *string               `json:"header_override,omitempty"`
-	Other              string                `json:"other,omitempty"`
-	Setting            *string               `json:"setting,omitempty"`
-	Settings           string                `json:"settings,omitempty"`
-	MultiKeyMode       constant.MultiKeyMode `json:"multi_key_mode,omitempty"`
-	MultiKeyStatusList map[int]int           `json:"multi_key_status_list,omitempty"`
+	Name                 string                `json:"name"`
+	Type                 int                   `json:"type"`
+	Key                  string                `json:"key"`
+	Models               string                `json:"models"`
+	Group                string                `json:"group"`
+	Status               int                   `json:"status,omitempty"`
+	BaseURL              *string               `json:"base_url,omitempty"`
+	BaseURLs             []string              `json:"base_urls,omitempty"`
+	FallbackEnabled      bool                  `json:"fallback_enabled,omitempty"`
+	FallbackBaseURL      string                `json:"fallback_base_url,omitempty"`
+	FallbackModelMapping string                `json:"fallback_model_mapping,omitempty"`
+	OpenAIOrganization   *string               `json:"openai_organization,omitempty"`
+	TestModel            *string               `json:"test_model,omitempty"`
+	Priority             *int64                `json:"priority,omitempty"`
+	Weight               *uint                 `json:"weight,omitempty"`
+	AutoBan              *int                  `json:"auto_ban,omitempty"`
+	Tag                  *string               `json:"tag,omitempty"`
+	Remark               *string               `json:"remark,omitempty"`
+	ModelMapping         *string               `json:"model_mapping,omitempty"`
+	StatusCodeMapping    *string               `json:"status_code_mapping,omitempty"`
+	ParamOverride        *string               `json:"param_override,omitempty"`
+	HeaderOverride       *string               `json:"header_override,omitempty"`
+	Other                string                `json:"other,omitempty"`
+	Setting              *string               `json:"setting,omitempty"`
+	Settings             string                `json:"settings,omitempty"`
+	MultiKeyMode         constant.MultiKeyMode `json:"multi_key_mode,omitempty"`
+	MultiKeyStatusList   map[int]int           `json:"multi_key_status_list,omitempty"`
 }
 
 // Keep provider settings (including unknown extension fields), but never replay
@@ -118,7 +119,7 @@ func ExportChannelConfig(c *gin.Context) {
 		entry := channelConfigEntry{
 			Name: ch.Name, Type: ch.Type, Key: ch.Key, Models: ch.Models, Group: ch.Group, Status: ch.Status,
 			BaseURL: ch.BaseURL, BaseURLs: ch.BaseURLs, OpenAIOrganization: ch.OpenAIOrganization, TestModel: ch.TestModel,
-			FallbackEnabled: ch.FallbackEnabled, FallbackBaseURL: ch.FallbackBaseURL,
+			FallbackEnabled: ch.FallbackEnabled, FallbackBaseURL: ch.FallbackBaseURL, FallbackModelMapping: ch.FallbackModelMapping,
 			Priority: ch.Priority, Weight: ch.Weight, AutoBan: ch.AutoBan, Tag: ch.Tag, Remark: ch.Remark,
 			ModelMapping: ch.ModelMapping, StatusCodeMapping: ch.StatusCodeMapping, ParamOverride: ch.ParamOverride,
 			HeaderOverride: ch.HeaderOverride, Other: ch.Other, Setting: ch.Setting, Settings: settings,
@@ -190,7 +191,7 @@ func (entry *channelImportEntry) newChannel() (*model.Channel, error) {
 	ch := &model.Channel{
 		Name: entry.Name, Type: entry.Type, Key: entry.Key, Models: entry.Models, Group: entry.Group, Status: entry.Status,
 		OpenAIOrganization: entry.OpenAIOrganization, TestModel: entry.TestModel,
-		FallbackEnabled: entry.FallbackEnabled, FallbackBaseURL: entry.FallbackBaseURL, FallbackKey: entry.FallbackKey,
+		FallbackEnabled: entry.FallbackEnabled, FallbackBaseURL: entry.FallbackBaseURL, FallbackKey: entry.FallbackKey, FallbackModelMapping: entry.FallbackModelMapping,
 		Priority: entry.Priority, Weight: entry.Weight, AutoBan: entry.AutoBan, Tag: entry.Tag, Remark: entry.Remark,
 		ModelMapping: entry.ModelMapping, StatusCodeMapping: entry.StatusCodeMapping, ParamOverride: entry.ParamOverride,
 		HeaderOverride: entry.HeaderOverride, Other: entry.Other, Setting: entry.Setting, OtherSettings: settings,

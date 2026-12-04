@@ -27,18 +27,30 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
+import {
+  normalizeCandidateModels,
+  parseFallbackModelMapping,
+} from '../lib/model-mapping-validation'
+
 type ModelMappingEditorProps = {
   value: string
   onChange: (value: string) => void
   disabled?: boolean
   sourceModelOptions?: string[]
   targetModelOptions?: string[]
+  // Only the individual channel editor can update its endpoint configuration.
+  fallback?: {
+    value: string
+    disabled: boolean
+    onChange: (value: string) => void
+  }
 }
 
 type MappingRow = {
   id: string
   from: string
   tos: string[]
+  endpointModel?: string
 }
 
 export const MAX_CANDIDATE_MODELS_PER_SOURCE = 32
@@ -62,15 +74,25 @@ function getDuplicateSources(rows: MappingRow[]): string[] {
   return [...duplicates]
 }
 
-function normalizeCandidateList(value: unknown): string[] | null {
-  if (typeof value === 'string') return [value]
-  if (!Array.isArray(value)) return null
-  const candidates: string[] = []
-  for (const item of value) {
-    if (typeof item !== 'string') return null
-    candidates.push(item)
+function serializePrimaryRows(rows: MappingRow[]): string {
+  const entries: [string, string | string[]][] = []
+  for (const row of rows) {
+    const from = row.from.trim()
+    const tos = row.tos.map((name) => name.trim()).filter(Boolean)
+    if (!from || tos.length === 0) continue
+    entries.push([from, tos.length === 1 ? tos[0] : tos])
   }
-  return candidates
+  return entries.length
+    ? JSON.stringify(Object.fromEntries(entries), null, 2)
+    : ''
+}
+
+function serializeEndpointRows(rows: MappingRow[]): string {
+  const entries = rows.flatMap((row) => {
+    const target = row.endpointModel?.trim()
+    return target ? [[row.from.trim(), target]] : []
+  })
+  return entries.length ? JSON.stringify(Object.fromEntries(entries)) : ''
 }
 
 export function ModelMappingEditor(props: ModelMappingEditorProps) {
@@ -83,6 +105,8 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
   const [jsonError, setJsonError] = useState<string | null>(null)
   const nextRowIdRef = useRef(0)
   const lastEmittedJsonRef = useRef<string | null>(null)
+  const fallbackValue = props.fallback?.value ?? ''
+  const lastEmittedFallbackRef = useRef('')
   const duplicateSources = useMemo(() => getDuplicateSources(rows), [rows])
 
   const createRowId = useCallback(() => {
@@ -93,19 +117,23 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
   const parseJsonToRows = useCallback(
     (json: string): boolean => {
       try {
-        if (!json.trim()) {
-          setRows([])
-          setJsonError(null)
-          return true
+        const parsed = JSON.parse(json.trim() || '{}')
+        const endpoints = parseFallbackModelMapping(fallbackValue)
+        if (!endpoints) {
+          setJsonError(
+            t(
+              'Enter a valid source model and one fallback endpoint model per mapping.'
+            )
+          )
+          return false
         }
-        const parsed = JSON.parse(json)
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           setJsonError(t('Model mapping must be a valid JSON object'))
           return false
         }
         const entries = Object.entries(parsed)
         const invalidValue = entries.find(
-          ([, to]) => normalizeCandidateList(to) === null
+          ([, to]) => normalizeCandidateModels(to) === null
         )
         if (invalidValue) {
           setJsonError(
@@ -115,33 +143,22 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
           )
           return false
         }
+        const sources = new Set([
+          ...Object.keys(parsed),
+          ...Object.keys(endpoints),
+        ])
         setRows((previousRows) => {
-          const remainingRows = [...previousRows]
-          return entries.map(([from, to], index) => {
-            const tos = normalizeCandidateList(to) ?? []
-            const previousRow = previousRows[index]
-            let existingIndex = remainingRows.findIndex(
-              (row) => row.from === from
-            )
-            if (existingIndex < 0 && previousRow) {
-              existingIndex = remainingRows.findIndex(
-                (row) => row.id === previousRow.id
-              )
-            }
-            if (existingIndex >= 0) {
-              const [existing] = remainingRows.splice(existingIndex, 1)
-              return {
-                id: existing.id,
-                from,
-                tos,
-              }
-            }
-            return {
-              id: createRowId(),
-              from,
-              tos,
-            }
-          })
+          const ids = new Map(previousRows.map((row) => [row.from, row.id]))
+          return Array.from(sources, (from) => ({
+            id: ids.get(from) ?? createRowId(),
+            from,
+            tos: Object.hasOwn(parsed, from)
+              ? (normalizeCandidateModels(parsed[from]) ?? [])
+              : [],
+            endpointModel: Object.hasOwn(endpoints, from)
+              ? endpoints[from]
+              : undefined,
+          }))
         })
         setJsonError(null)
         return true
@@ -150,7 +167,7 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
         return false
       }
     },
-    [t, createRowId]
+    [t, createRowId, fallbackValue]
   )
 
   // Parse JSON to rows when value changes externally. Values this component
@@ -158,32 +175,18 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
   // which cannot carry an empty candidate slot and would collapse rows the user
   // is still filling in.
   useEffect(() => {
-    if (props.value === lastEmittedJsonRef.current) {
+    if (
+      props.value === lastEmittedJsonRef.current &&
+      fallbackValue === lastEmittedFallbackRef.current
+    ) {
       return
     }
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setJsonValue(props.value)
     parseJsonToRows(props.value)
-  }, [props.value, parseJsonToRows])
-
-  const convertRowsToJson = (updatedRows: MappingRow[]): string => {
-    if (updatedRows.length === 0) {
-      return ''
-    }
-    const obj: Record<string, string | string[]> = {}
-    updatedRows.forEach((row) => {
-      if (!row.from.trim()) return
-      const tos = row.tos.map((item) => item.trim()).filter(Boolean)
-      if (tos.length === 0) {
-        obj[row.from.trim()] = ''
-      } else if (tos.length === 1) {
-        obj[row.from.trim()] = tos[0]
-      } else {
-        obj[row.from.trim()] = tos
-      }
-    })
-    return JSON.stringify(obj, null, 2)
-  }
+    lastEmittedJsonRef.current = props.value
+    lastEmittedFallbackRef.current = fallbackValue
+  }, [props.value, fallbackValue, parseJsonToRows])
 
   const syncRows = (updatedRows: MappingRow[]) => {
     setRows(updatedRows)
@@ -196,11 +199,32 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
       return
     }
 
-    const json = convertRowsToJson(updatedRows)
     setJsonError(null)
-    setJsonValue(json)
-    lastEmittedJsonRef.current = json
-    props.onChange(json)
+    const primary = serializePrimaryRows(updatedRows)
+    // Editing only the endpoint must not rewrite the primary JSON, including
+    // the operator's formatting or single-element candidate arrays.
+    if (
+      lastEmittedJsonRef.current === DUPLICATE_MAPPING_SENTINEL ||
+      primary !== serializePrimaryRows(rows)
+    ) {
+      setJsonValue(primary)
+      lastEmittedJsonRef.current = primary
+      props.onChange(primary)
+    }
+    if (props.fallback && !props.fallback.disabled) {
+      const endpoint = serializeEndpointRows(updatedRows)
+      const existing = serializeEndpointRows(rows)
+      if (endpoint !== existing || duplicateSources.length > 0) {
+        lastEmittedFallbackRef.current = endpoint
+        props.fallback.onChange(endpoint)
+      }
+    }
+  }
+
+  const setEndpointModel = (id: string, endpointModel?: string) => {
+    syncRows(
+      rows.map((row) => (row.id === id ? { ...row, endpointModel } : row))
+    )
   }
 
   const handleAddRow = () => {
@@ -277,19 +301,7 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
 
   const handleModeChange = (nextMode: string) => {
     if (nextMode !== 'visual' && nextMode !== 'json') return
-    if (nextMode === 'json') {
-      const duplicates = getDuplicateSources(rows)
-      if (duplicates.length === 0) {
-        const json = convertRowsToJson(rows)
-        setJsonValue(json)
-        lastEmittedJsonRef.current = json
-        props.onChange(json)
-      }
-      setMode('json')
-      return
-    }
-    parseJsonToRows(jsonValue)
-    setMode('visual')
+    setMode(nextMode)
   }
 
   const tooManyCandidates = useMemo(
@@ -359,6 +371,9 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
             <div className='space-y-3'>
               {rows.map((row) => {
                 const candidates = row.tos.length > 0 ? row.tos : ['']
+                const sourceLocked =
+                  props.disabled ||
+                  (props.fallback?.disabled && row.endpointModel !== undefined)
                 const atCandidateLimit =
                   candidates.filter((item) => item.trim()).length >=
                   MAX_CANDIDATE_MODELS_PER_SOURCE
@@ -374,7 +389,7 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
                           handleSourceChange(row.id, e.target.value)
                         }
                         placeholder={t('Original Model')}
-                        disabled={props.disabled}
+                        disabled={sourceLocked}
                         list={sourceListId}
                         className='max-w-xs'
                         aria-label={t('Original Model')}
@@ -396,7 +411,7 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
                         variant='ghost'
                         size='icon'
                         onClick={() => handleDeleteRow(row.id)}
-                        disabled={props.disabled}
+                        disabled={sourceLocked}
                         className='ml-auto h-8 w-8'
                         aria-label={t('Delete mapping')}
                       >
@@ -444,17 +459,69 @@ export function ModelMappingEditor(props: ModelMappingEditorProps) {
                           </Button>
                         </div>
                       ))}
-                      <Button
-                        type='button'
-                        variant='outline'
-                        size='sm'
-                        onClick={() => handleAddCandidate(row.id)}
-                        disabled={props.disabled || atCandidateLimit}
-                        className='ml-8'
-                      >
-                        <Plus className='mr-2 h-3.5 w-3.5' />
-                        {t('Add Fallback Model')}
-                      </Button>
+                      <div className='ml-8 flex flex-wrap gap-2'>
+                        <Button
+                          type='button'
+                          variant='outline'
+                          size='sm'
+                          onClick={() => handleAddCandidate(row.id)}
+                          disabled={props.disabled || atCandidateLimit}
+                        >
+                          <Plus className='h-3.5 w-3.5' aria-hidden='true' />
+                          {t('Add Fallback Model')}
+                        </Button>
+                        {props.fallback && row.endpointModel === undefined && (
+                          <Button
+                            type='button'
+                            variant='outline'
+                            size='sm'
+                            disabled={props.disabled || props.fallback.disabled}
+                            onClick={() => setEndpointModel(row.id, '')}
+                          >
+                            <Plus className='h-3.5 w-3.5' aria-hidden='true' />
+                            {t('Add fallback endpoint model')}
+                          </Button>
+                        )}
+                      </div>
+                      {props.fallback && row.endpointModel !== undefined && (
+                        <div className='ml-8 space-y-1'>
+                          <label
+                            htmlFor={`${sourceListId}-${row.id}-endpoint`}
+                            className='text-sm font-medium'
+                          >
+                            {t('Fallback endpoint model')}
+                          </label>
+                          <div className='flex items-center gap-2'>
+                            <Input
+                              id={`${sourceListId}-${row.id}-endpoint`}
+                              value={row.endpointModel}
+                              disabled={
+                                props.disabled || props.fallback.disabled
+                              }
+                              onChange={(e) =>
+                                setEndpointModel(row.id, e.target.value)
+                              }
+                            />
+                            <Button
+                              type='button'
+                              variant='ghost'
+                              size='icon'
+                              disabled={
+                                props.disabled || props.fallback.disabled
+                              }
+                              onClick={() => setEndpointModel(row.id)}
+                              aria-label={t('Remove fallback endpoint model')}
+                            >
+                              <X className='h-4 w-4' aria-hidden='true' />
+                            </Button>
+                          </div>
+                          <p className='text-muted-foreground text-xs'>
+                            {t(
+                              'Only used when retrying on the fallback endpoint. Leave blank to use the primary model mapping.'
+                            )}
+                          </p>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )

@@ -186,6 +186,7 @@ func TestVideoTaskFallbackSubmissionAndFollowups(t *testing.T) {
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		primaryCalls.Add(1)
 		assert.Equal(t, "Bearer primary", r.Header.Get("Authorization"))
+		assert.Equal(t, "mapped-video", r.FormValue("model"))
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(primary.Close)
@@ -193,7 +194,7 @@ func TestVideoTaskFallbackSubmissionAndFollowups(t *testing.T) {
 		assert.Equal(t, "Bearer backup", r.Header.Get("Authorization"))
 		switch r.URL.Path {
 		case "/backup/v1/videos":
-			assert.Equal(t, "mapped-video", r.FormValue("model"))
+			assert.Equal(t, "fallback-video", r.FormValue("model"))
 			assert.Equal(t, "animate", r.FormValue("prompt"))
 			file, _, err := r.FormFile("input_reference")
 			if assert.NoError(t, err) {
@@ -218,7 +219,7 @@ func TestVideoTaskFallbackSubmissionAndFollowups(t *testing.T) {
 	t.Cleanup(fallback.Close)
 	ch := model.Channel{Type: constant.ChannelTypeSora, Key: "primary", Name: "video", BaseURL: &primary.URL,
 		FallbackEnabled: true, FallbackBaseURL: fallback.URL + "/backup", FallbackKey: "backup",
-		ModelMapping: common.GetPointer(`{"video-test":"mapped-video"}`)}
+		ModelMapping: common.GetPointer(`{"video-test":"mapped-video"}`), FallbackModelMapping: `{"video-test":"fallback-video"}`}
 	ch.SetSetting(dto.ChannelSettings{ModelGroupRatios: map[string]*float64{"video-test": common.GetPointer(2.0)}})
 	require.NoError(t, db.Create(&ch).Error)
 	var body bytes.Buffer
@@ -242,7 +243,7 @@ func TestVideoTaskFallbackSubmissionAndFollowups(t *testing.T) {
 	assert.NotContains(t, w.Body.String(), "origin-job")
 	assert.Equal(t, charge, task.Quota)
 	assert.Equal(t, ch.Id, task.ChannelId)
-	assert.Equal(t, "mapped-video", task.Properties.UpstreamModelName)
+	assert.Equal(t, "fallback-video", task.Properties.UpstreamModelName)
 	assert.Equal(t, ch.FallbackBaseURL, task.PrivateData.FallbackBaseURL)
 	assert.Equal(t, ch.FallbackKey, task.PrivateData.Key)
 	public, err := common.Marshal(relay.TaskModel2Dto(&task, false))
@@ -262,7 +263,7 @@ func TestVideoTaskFallbackSubmissionAndFollowups(t *testing.T) {
 	// Disable the configured fallback and all primary keys; follow-ups must
 	// still use the snapshot and the origin provider's job ID.
 	require.NoError(t, db.Table("channels").Where("id = ?", ch.Id).Updates(map[string]any{
-		"fallback_enabled": false, "fallback_base_url": "", "fallback_key": "",
+		"fallback_enabled": false, "fallback_base_url": "", "fallback_key": "", "fallback_model_mapping": "",
 		"channel_info": model.ChannelInfo{IsMultiKey: true, MultiKeyStatusList: map[int]int{0: common.ChannelStatusManuallyDisabled}},
 	}).Error)
 	require.NoError(t, service.UpdateVideoTasks(context.Background(), task.Platform, map[int][]*model.Task{ch.Id: {&task}}))
@@ -279,6 +280,7 @@ func TestVideoTaskFallbackSubmissionAndFollowups(t *testing.T) {
 	var child model.Task
 	require.NoError(t, db.Where("action = ?", constant.TaskActionRemix).First(&child).Error)
 	assert.Equal(t, "remixed-job", child.GetUpstreamTaskID())
+	assert.Equal(t, "fallback-video", child.Properties.UpstreamModelName)
 	assert.Equal(t, charge, child.Quota)
 	assert.Equal(t, task.PrivateData.FallbackBaseURL, child.PrivateData.FallbackBaseURL)
 	assert.Equal(t, task.PrivateData.Key, child.PrivateData.Key)

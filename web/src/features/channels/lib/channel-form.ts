@@ -36,6 +36,7 @@ import {
   stringifyAdvancedCustomConfig,
   validateAdvancedCustomConfig,
 } from './advanced-custom'
+import { parseFallbackModelMapping } from './model-mapping-validation'
 
 // ============================================================================
 // Form Validation Schema
@@ -284,6 +285,7 @@ const channelFormFields = z
     fallback_enabled: z.boolean(),
     fallback_base_url: z.string(),
     fallback_key: z.string(),
+    fallback_model_mapping: z.string().optional(),
     key: z.string(),
     openai_organization: z.string().optional(),
     models: z.string().min(1, ERROR_MESSAGES.REQUIRED_MODELS),
@@ -392,6 +394,13 @@ const channelFormFields = z
             ctx,
             'fallback_base_url',
             'Enter an absolute HTTP(S) URL without credentials, a query, or a fragment.'
+          )
+        }
+        if (!parseFallbackModelMapping(data.fallback_model_mapping)) {
+          addRequiredIssue(
+            ctx,
+            'fallback_model_mapping',
+            'Enter a valid source model and one fallback endpoint model per mapping.'
           )
         }
         const error = fallbackCredentialError(data)
@@ -565,6 +574,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   fallback_enabled: false,
   fallback_base_url: '',
   fallback_key: '',
+  fallback_model_mapping: '',
   key: '',
   openai_organization: '',
   models: '',
@@ -740,6 +750,9 @@ export function transformChannelToFormDefaults(
       ? channel.fallback_base_url || ''
       : '',
     fallback_key: '',
+    fallback_model_mapping: channel.fallback_enabled
+      ? channel.fallback_model_mapping || ''
+      : '',
     key: '', // Never populate key from backend for security
     openai_organization: channel.openai_organization || '',
     models: channel.models || '',
@@ -1026,7 +1039,7 @@ export function normalizeBaseUrls(values: string[] | undefined): string[] {
 
 type SavedChannelFallback = Pick<
   Channel,
-  'fallback_enabled' | 'fallback_base_url'
+  'fallback_enabled' | 'fallback_base_url' | 'fallback_model_mapping'
 >
 
 function channelFallbackPayload(
@@ -1034,13 +1047,22 @@ function channelFallbackPayload(
   saved?: SavedChannelFallback
 ): Pick<
   ChannelWritePayload,
-  'fallback_enabled' | 'fallback_base_url' | 'fallback_key'
+  | 'fallback_enabled'
+  | 'fallback_base_url'
+  | 'fallback_key'
+  | 'fallback_model_mapping'
 > {
   if (!data.fallback_enabled) {
     return !saved || saved.fallback_enabled ? { fallback_enabled: false } : {}
   }
   const url = normalizeBaseUrl(data.fallback_base_url)
   const key = data.fallback_key.trim()
+  const mapping = JSON.stringify(
+    parseFallbackModelMapping(data.fallback_model_mapping)
+  )
+  const savedMapping = JSON.stringify(
+    parseFallbackModelMapping(saved?.fallback_model_mapping)
+  )
   // Send only the fields the editor actually changed; neither a partial edit
   // nor a credential rotation should restore stale settings from the detail GET.
   return {
@@ -1050,6 +1072,7 @@ function channelFallbackPayload(
       ? { fallback_base_url: url }
       : {}),
     ...(key ? { fallback_key: key } : {}),
+    ...(mapping !== savedMapping ? { fallback_model_mapping: mapping } : {}),
   }
 }
 

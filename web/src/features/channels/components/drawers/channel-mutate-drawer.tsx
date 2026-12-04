@@ -279,6 +279,7 @@ const SENSITIVE_FORM_FIELDS = [
   'fallback_enabled',
   'fallback_base_url',
   'fallback_key',
+  'fallback_model_mapping',
   'key',
   'openai_organization',
   'other',
@@ -743,6 +744,7 @@ export function ChannelMutateDrawer({
   const currentModels = form.watch('models')
   const currentName = form.watch('name')
   const currentModelMapping = form.watch('model_mapping')
+  const fallbackModelMapping = form.watch('fallback_model_mapping')
   const awsKeyType = form.watch('aws_key_type')
   const vertexKeyType = form.watch('vertex_key_type')
   const canKeepCredential = canKeepFallbackCredential(savedDefaults, {
@@ -1023,6 +1025,7 @@ export function ChannelMutateDrawer({
     formErrors.models ||
     formErrors.group ||
     formErrors.model_mapping ||
+    formErrors.fallback_model_mapping ||
     formErrors.model_group_ratios
   )
   const advancedHaveErrors =
@@ -3651,12 +3654,54 @@ export function ChannelMutateDrawer({
                                       value={field.value || ''}
                                       onChange={field.onChange}
                                       disabled={isSubmitting}
+                                      fallback={
+                                        supportsChannelFallback(currentType)
+                                          ? {
+                                              value: fallbackEnabled
+                                                ? fallbackModelMapping || ''
+                                                : '',
+                                              disabled:
+                                                !fallbackEnabled ||
+                                                sensitiveLocked,
+                                              onChange: (value) =>
+                                                form.setValue(
+                                                  'fallback_model_mapping',
+                                                  value,
+                                                  {
+                                                    shouldDirty: true,
+                                                    shouldValidate: true,
+                                                  }
+                                                ),
+                                            }
+                                          : undefined
+                                      }
                                       sourceModelOptions={currentModelsArray}
                                       targetModelOptions={modelOptions.map(
                                         (option) => option.value
                                       )}
                                     />
                                   </FormControl>
+                                  {supportsChannelFallback(currentType) &&
+                                    !fallbackEnabled && (
+                                      <FormDescription>
+                                        {t(
+                                          'Enable the fallback endpoint under Credentials to configure its model names.'
+                                        )}
+                                      </FormDescription>
+                                    )}
+                                  {fallbackEnabled &&
+                                    formErrors.fallback_model_mapping
+                                      ?.message && (
+                                      <p
+                                        role='alert'
+                                        className='text-destructive text-sm'
+                                      >
+                                        {t(
+                                          formErrors.fallback_model_mapping
+                                            .message
+                                        )}
+                                      </p>
+                                    )}
                                   {modelMappingGuardrail.invalidJson && (
                                     <Alert variant='destructive'>
                                       <AlertDescription>

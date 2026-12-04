@@ -8,8 +8,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// UseChannelFallback changes only the upstream connection for this request.
-// The channel ID, model mapping, group and billing session remain the primary's.
+// UseChannelFallback switches endpoints within the selected channel. The relay
+// can now apply a fallback-only upstream name; channel and billing identity stay put.
 func UseChannelFallback(c *gin.Context, baseURL, key string) {
 	common.SetContextKey(c, constant.ContextKeyUsingChannelFallback, true)
 	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, baseURL)
@@ -26,7 +26,10 @@ func (info *RelayInfo) TryChannelFallback(c *gin.Context, baseURL, key string) b
 		return false
 	}
 	status := info.UpstreamStatusCode
-	if status < http.StatusMultipleChoices || c.Request.Context().Err() != nil {
+	// Some synchronous protocols require exactly 200 (e.g. 204 has no chat
+	// result). Never replay a successful task submission or a failed parse of
+	// an accepted response just because its HTTP status happened to be 2xx.
+	if status <= http.StatusOK || (status < http.StatusMultipleChoices && !info.UpstreamStatusRejected) || c.Request.Context().Err() != nil {
 		return false
 	}
 	if c.Writer.Written() || info.SendResponseCount > 0 || info.ReceivedResponseCount > 0 {

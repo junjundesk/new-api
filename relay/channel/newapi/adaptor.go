@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/claude"
@@ -33,7 +35,19 @@ func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 	if info.RelayMode == relayconstant.RelayModeAlphaSearch {
 		return relaycommon.GetFullRequestURL(info.ChannelBaseUrl, "/v1/alpha/search", info.ChannelType), nil
 	}
-	return relaycommon.GetFullRequestURL(info.ChannelBaseUrl, info.RequestURLPath, info.ChannelType), nil
+	requestPath := info.RequestURLPath
+	if info.FallbackModelOverride && info.RelayFormat == types.RelayFormatGemini {
+		// Native Gemini carries its model in the path. Preserve the incoming API
+		// version, action and raw query instead of reusing the client's model.
+		path, _, _ := strings.Cut(requestPath, "?")
+		prefix, modelAction, found := strings.Cut(path, "/models/")
+		action := strings.LastIndexByte(modelAction, ':')
+		if !found || action < 0 {
+			return "", errors.New("missing model action in Gemini request path")
+		}
+		requestPath = prefix + "/models/" + url.PathEscape(info.UpstreamModelName) + modelAction[action:] + requestPath[len(path):]
+	}
+	return relaycommon.GetFullRequestURL(info.ChannelBaseUrl, requestPath, info.ChannelType), nil
 }
 
 func (a *Adaptor) SetupRequestHeader(c *gin.Context, req *http.Header, info *relaycommon.RelayInfo) error {
