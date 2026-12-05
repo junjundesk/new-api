@@ -156,6 +156,7 @@ export interface LogOtherData {
     admin_id?: number | string
     admin_role?: number
     auth_method?: 'session' | 'access_token' | string
+    channel_endpoint_fallback?: boolean
     fallback_attempts?: FallbackAttemptInfo[]
     // Quota saturation marker: set when a quota conversion clamped at the
     // MaxQuota bound (overflow/underflow) or hit a NaN fallback while computing

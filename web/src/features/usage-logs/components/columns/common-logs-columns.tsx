@@ -426,19 +426,45 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
             <TooltipProvider>
               <Tooltip>
                 <div className='flex max-w-[calc(160px*var(--log-scale,1))] flex-col gap-0.5'>
-                  <TooltipTrigger
-                    render={
-                      <div className='relative inline-flex w-fit items-center gap-1' />
-                    }
-                  >
-                    <StatusBadge
-                      label={channelIdDisplay}
-                      autoColor={String(log.channel)}
-                      copyText={String(log.channel)}
-                      size='sm'
-                      showDot={false}
-                      className='font-mono'
-                    />
+                  <div className='relative inline-flex w-fit items-center gap-1'>
+                    <TooltipTrigger render={<span className='inline-flex' />}>
+                      <StatusBadge
+                        label={channelIdDisplay}
+                        autoColor={String(log.channel)}
+                        copyText={String(log.channel)}
+                        size='sm'
+                        showDot={false}
+                        className='font-mono'
+                      />
+                    </TooltipTrigger>
+                    {other?.admin_info?.channel_endpoint_fallback === true && (
+                      <Popover>
+                        <PopoverTrigger
+                          openOnHover
+                          aria-label={t('Fallback upstream')}
+                          className='border-warning/35 bg-warning/10 text-warning hover:bg-warning/15 focus-visible:ring-ring inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-md border px-1 text-xs font-semibold focus-visible:ring-2 focus-visible:outline-none'
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          {t('Fallback badge')}
+                        </PopoverTrigger>
+                        <PopoverContent
+                          side='top'
+                          align='start'
+                          aria-label={t('Fallback upstream')}
+                          className='w-fit max-w-[calc(100vw-2rem)] gap-1 text-xs'
+                        >
+                          <p className='font-medium break-words'>
+                            {t('Primary channel: {{channel}}', {
+                              channel:
+                                sensitiveVisible && log.channel_name
+                                  ? `${channelIdDisplay} · ${log.channel_name}`
+                                  : channelIdDisplay,
+                            })}
+                          </p>
+                          <p>{t('Used this channel’s fallback upstream.')}</p>
+                        </PopoverContent>
+                      </Popover>
+                    )}
                     {showMultiKeyIndex && (
                       <StatusBadge
                         label={String(multiKeyIndex)}
@@ -502,7 +528,7 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
                         <Sparkles className='size-3 fill-current' />
                       </button>
                     )}
-                  </TooltipTrigger>
+                  </div>
                   {log.channel_name && (
                     <div className='flex min-w-0 items-center gap-0.5'>
                       <TooltipTrigger
