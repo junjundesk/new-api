@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { BILLING_CACHE_VAR_MAP } from './billing-expr'
+import {
+  BILLING_CACHE_VAR_MAP,
+  OPENAI_CACHE_CREATION_12H_MULTIPLIER,
+} from './billing-expr'
 
 export const CACHE_MODE_TIMED = 'timed'
 export const CACHE_MODE_GENERIC = 'generic'
@@ -37,6 +40,7 @@ export type VisualTier = {
   cache_read_unit_cost?: number
   cache_create_unit_cost?: number
   cache_create_1h_unit_cost?: number
+  cache_create_12h_unit_cost?: number
   image_unit_cost?: number
   image_output_unit_cost?: number
   audio_input_unit_cost?: number
@@ -71,6 +75,7 @@ export function normalizeVisualTier(
     cache_read_unit_cost: Number(tier.cache_read_unit_cost) || 0,
     cache_create_unit_cost: Number(tier.cache_create_unit_cost) || 0,
     cache_create_1h_unit_cost: Number(tier.cache_create_1h_unit_cost) || 0,
+    cache_create_12h_unit_cost: Number(tier.cache_create_12h_unit_cost) || 0,
     image_unit_cost: Number(tier.image_unit_cost) || 0,
     image_output_unit_cost: Number(tier.image_output_unit_cost) || 0,
     audio_input_unit_cost: Number(tier.audio_input_unit_cost) || 0,
@@ -251,6 +256,7 @@ const ESTIMATOR_VARS = [
   { var: 'cr', stateKey: 'cacheReadTokens' },
   { var: 'cc', stateKey: 'cacheCreateTokens' },
   { var: 'cc1h', stateKey: 'cacheCreate1hTokens' },
+  { var: 'cc12h', stateKey: 'cacheCreate12hTokens' },
   { var: 'img', stateKey: 'imageTokens' },
   { var: 'img_o', stateKey: 'imageOutputTokens' },
   { var: 'ai', stateKey: 'audioInputTokens' },
@@ -318,10 +324,31 @@ export function evalExprLocally(
     const cacheReadTokens = extraTokenValues.cacheReadTokens || 0
     const cacheCreateTokens = extraTokenValues.cacheCreateTokens || 0
     const cacheCreate1hTokens = extraTokenValues.cacheCreate1hTokens || 0
+    const cacheCreate12hTokens = extraTokenValues.cacheCreate12hTokens || 0
+    const usedVars = new Set(
+      ESTIMATOR_VARS.filter((field) =>
+        new RegExp(`\\b${field.var}\\b`).test(exprStr)
+      ).map((field) => field.var)
+    )
+    const hasSeparate12hPrice = usedVars.has('cc12h')
+    const adjustedCacheCreateTokens =
+      cacheCreateTokens +
+      (usedVars.has('cc') && !hasSeparate12hPrice
+        ? cacheCreate12hTokens * OPENAI_CACHE_CREATION_12H_MULTIPLIER
+        : 0)
+    const promptPriceTokens =
+      promptTokens +
+      (!usedVars.has('cc') && !hasSeparate12hPrice
+        ? cacheCreate12hTokens * (OPENAI_CACHE_CREATION_12H_MULTIPLIER - 1)
+        : 0)
     const len =
-      promptTokens + cacheReadTokens + cacheCreateTokens + cacheCreate1hTokens
+      promptTokens +
+      cacheReadTokens +
+      cacheCreateTokens +
+      cacheCreate1hTokens +
+      cacheCreate12hTokens
     const env: Record<string, unknown> = {
-      p: promptTokens,
+      p: promptPriceTokens,
       c: completionTokens,
       len,
       tier: tierFn,
@@ -350,6 +377,8 @@ export function evalExprLocally(
     for (const field of ESTIMATOR_VARS) {
       env[field.var] = extraTokenValues[field.stateKey] || 0
     }
+    env.cc = adjustedCacheCreateTokens
+    if (!hasSeparate12hPrice) env.cc12h = 0
     const fn = new Function(
       ...Object.keys(env),
       `"use strict"; return (${exprStr});`

@@ -19,9 +19,10 @@ import (
 var negativeIndexRegexp = regexp.MustCompile(`\.(-\d+)`)
 
 const (
-	paramOverrideContextRequestHeaders = "request_headers"
-	paramOverrideContextHeaderOverride = "header_override"
-	paramOverrideContextAuditRecorder  = "__param_override_audit_recorder"
+	paramOverrideContextRequestHeaders  = "request_headers"
+	paramOverrideContextHeaderOverride  = "header_override"
+	paramOverrideContextAuditRecorder   = "__param_override_audit_recorder"
+	paramOverrideContextFallbackHeaders = "__param_override_fallback_headers"
 )
 
 var errSourceHeaderNotFound = errors.New("source header does not exist")
@@ -402,6 +403,11 @@ func sanitizeHeaderOverrideMap(source map[string]interface{}) map[string]interfa
 	target := make(map[string]interface{}, len(source))
 	for key, value := range source {
 		normalizedKey := normalizeHeaderContextKey(key)
+		if isHeaderPassthroughRuleKeyForOverride(normalizedKey) {
+			// A directive is not a header name. Lowercasing its regex would
+			// turn e.g. \\D (not a digit) into \\d (a digit).
+			normalizedKey = strings.TrimSpace(key)
+		}
 		if normalizedKey == "" {
 			continue
 		}
@@ -438,11 +444,10 @@ func GetEffectiveHeaderOverride(info *RelayInfo) map[string]interface{} {
 	}
 	headers := sanitizeHeaderOverrideMap(source)
 	if info.ChannelMeta != nil && info.UsingChannelFallback {
-		// An override or passthrough rule can carry a primary credential under
-		// any header name. Only forward explicit fallback-key templates.
 		for name, value := range headers {
-			template, _ := value.(string)
-			if !strings.Contains(template, "{api_key}") || strings.HasPrefix(template, "{client_header:") || isHeaderPassthroughRuleKeyForOverride(name) || name == "host" || name == "proxy-authorization" {
+			// Wildcards and regexes are directives, not headers. Filter the
+			// concrete client header when the rule matches it.
+			if !isHeaderPassthroughRuleKeyForOverride(name) && !info.fallbackHeaders.allows(name, value.(string), true) {
 				delete(headers, name)
 			}
 		}
@@ -1102,7 +1107,8 @@ func setHeaderOverrideInContext(context map[string]interface{}, headerName strin
 	if err != nil {
 		return err
 	}
-	if !hasValue {
+	policy, _ := context[paramOverrideContextFallbackHeaders].(*fallbackHeaderPolicy)
+	if !hasValue || (policy != nil && !policy.allows(headerName, headerValue, true)) {
 		delete(rawHeaders, headerName)
 		return nil
 	}
@@ -1445,6 +1451,10 @@ func writeSyncTargetValue(data []byte, context map[string]interface{}, target sy
 		}
 		return nextJSON, nil
 	case "header":
+		// A synced body field is client data, not an operator-supplied key template.
+		if policy, ok := context[paramOverrideContextFallbackHeaders].(*fallbackHeaderPolicy); ok && !policy.allows(target.key, fmt.Sprint(value), false) {
+			return data, nil
+		}
 		if err := setHeaderOverrideInContext(context, target.key, value, false); err != nil {
 			return nil, err
 		}
@@ -1518,24 +1528,6 @@ func getHeaderValueFromContext(context map[string]interface{}, headerName string
 
 func normalizeHeaderContextKey(key string) string {
 	return strings.TrimSpace(strings.ToLower(key))
-}
-
-func buildRequestHeadersContext(headers map[string]string) map[string]interface{} {
-	if len(headers) == 0 {
-		return map[string]interface{}{}
-	}
-	entries := lo.Entries(headers)
-	normalizedEntries := lo.FilterMap(entries, func(item lo.Entry[string, string], _ int) (lo.Entry[string, string], bool) {
-		normalized := normalizeHeaderContextKey(item.Key)
-		value := strings.TrimSpace(item.Value)
-		if normalized == "" || value == "" {
-			return lo.Entry[string, string]{}, false
-		}
-		return lo.Entry[string, string]{Key: normalized, Value: value}, true
-	})
-	return lo.SliceToMap(normalizedEntries, func(item lo.Entry[string, string]) (string, interface{}) {
-		return item.Key, item.Value
-	})
 }
 
 func syncRuntimeHeaderOverrideFromContext(info *RelayInfo, context map[string]interface{}) {
@@ -2089,10 +2081,20 @@ func BuildParamOverrideContext(info *RelayInfo) map[string]interface{} {
 		}
 	}
 
-	ctx[paramOverrideContextRequestHeaders] = buildRequestHeadersContext(info.RequestHeaders)
-
-	headerOverrideSource := GetEffectiveHeaderOverride(info)
-	ctx[paramOverrideContextHeaderOverride] = sanitizeHeaderOverrideMap(headerOverrideSource)
+	requestHeaders := make(map[string]any, len(info.RequestHeaders))
+	for name, value := range info.RequestHeaders {
+		name, value = normalizeHeaderContextKey(name), strings.TrimSpace(value)
+		if name != "" && value != "" && info.AllowsClientHeader(name, value) {
+			requestHeaders[name] = value
+		}
+	}
+	ctx[paramOverrideContextRequestHeaders] = requestHeaders
+	ctx[paramOverrideContextHeaderOverride] = GetEffectiveHeaderOverride(info)
+	if info.ChannelMeta != nil && info.UsingChannelFallback {
+		// Apply the same rule to intermediate writes, before copy/move/sync
+		// operations can rename a credential header to an ordinary one.
+		ctx[paramOverrideContextFallbackHeaders] = &info.fallbackHeaders
+	}
 
 	ctx["retry_index"] = info.RetryIndex
 	ctx["is_retry"] = info.RetryIndex > 0

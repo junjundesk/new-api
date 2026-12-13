@@ -49,6 +49,32 @@ func TestNewOpenAIChatBillingUsageRequiresTokenContent(t *testing.T) {
 	assert.Equal(t, 1, billingUsage.OpenAIUsage.PromptTokens)
 }
 
+func TestOpenAI12hCacheWriteDetailsArePreservedAndBounded(t *testing.T) {
+	usage := &Usage{
+		PromptTokens: 100,
+		PromptTokensDetails: InputTokenDetails{
+			CacheWriteTokens: 20,
+			CacheWriteTokensDetails: &CacheWriteTokenDetails{
+				TTL30mTokens: 14,
+				TTL12hTokens: 6,
+			},
+		},
+	}
+
+	billingUsage := NewOpenAIChatBillingUsage(usage)
+	require.NotNil(t, billingUsage)
+	params := billingUsage.OpenAIUsage.PromptTokensDetails
+	assert.Equal(t, 6, params.CacheWrite12hTokens())
+
+	cloned := CloneBillingUsage(billingUsage)
+	require.NotNil(t, cloned.OpenAIUsage.PromptTokensDetails.CacheWriteTokensDetails)
+	assert.Equal(t, 6, cloned.OpenAIUsage.PromptTokensDetails.CacheWrite12hTokens())
+	assert.NotSame(t, usage.PromptTokensDetails.CacheWriteTokensDetails, cloned.OpenAIUsage.PromptTokensDetails.CacheWriteTokensDetails)
+
+	params.CacheWriteTokensDetails.TTL12hTokens = 30
+	assert.Equal(t, 20, params.CacheWrite12hTokens(), "12h count cannot exceed aggregate writes")
+}
+
 func TestNewEstimatedGeminiChatBillingUsage(t *testing.T) {
 	billingUsage := NewEstimatedGeminiChatBillingUsage(&Usage{
 		PromptTokens:     11,

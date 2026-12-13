@@ -70,6 +70,9 @@ func applyGenericCacheUsageFallback(usage *dto.Usage) {
 	if usage.InputTokensDetails == nil {
 		return
 	}
+	if usage.PromptTokensDetails.CacheWriteTokensDetails == nil && usage.InputTokensDetails.CacheWriteTokensDetails != nil {
+		usage.PromptTokensDetails.CacheWriteTokensDetails = usage.InputTokensDetails.CacheWriteTokensDetails
+	}
 	// 只有两级都未上报 cache_creation 时才回填，避免覆盖渠道特例已搬移的结果。
 	if usage.PromptTokensDetails.CachedCreationTokens == 0 && usage.PromptTokensDetails.CacheWriteTokens == 0 {
 		if cachedCreationTokens := usage.InputTokensDetails.CachedCreationTokens; cachedCreationTokens > 0 {

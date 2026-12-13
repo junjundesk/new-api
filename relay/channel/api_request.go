@@ -113,7 +113,8 @@ func getHeaderPassthroughRegex(pattern string) (*regexp.Regexp, error) {
 		}
 		headerPassthroughRegexCache.Delete(pattern)
 	}
-	compiled, err := regexp.Compile(pattern)
+	// HTTP header names are case-insensitive; keep regex escapes intact.
+	compiled, err := regexp.Compile("(?i)" + pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +152,7 @@ func shouldSkipPassthroughHeader(name string) bool {
 	return false
 }
 
-func applyHeaderOverridePlaceholders(template string, c *gin.Context, apiKey string) (string, bool, error) {
+func applyHeaderOverridePlaceholders(template string, c *gin.Context, info *common.RelayInfo) (string, bool, error) {
 	trimmed := strings.TrimSpace(template)
 	if strings.HasPrefix(trimmed, clientHeaderPlaceholderPrefix) {
 		afterPrefix := trimmed[len(clientHeaderPlaceholderPrefix):]
@@ -168,7 +169,7 @@ func applyHeaderOverridePlaceholders(template string, c *gin.Context, apiKey str
 			return "", false, fmt.Errorf("missing request context for client_header placeholder")
 		}
 		clientHeaderValue := c.Request.Header.Get(name)
-		if strings.TrimSpace(clientHeaderValue) == "" {
+		if strings.TrimSpace(clientHeaderValue) == "" || !info.AllowsClientHeader(name, clientHeaderValue) {
 			return "", false, nil
 		}
 		// Do not interpolate {api_key} inside client-supplied content.
@@ -176,7 +177,7 @@ func applyHeaderOverridePlaceholders(template string, c *gin.Context, apiKey str
 	}
 
 	if strings.Contains(template, "{api_key}") {
-		template = strings.ReplaceAll(template, "{api_key}", apiKey)
+		template = strings.ReplaceAll(template, "{api_key}", info.ApiKey)
 	}
 	if strings.TrimSpace(template) == "" {
 		return "", false, nil
@@ -206,24 +207,16 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 	var passthroughRegex []*regexp.Regexp
 	if !info.IsChannelTest {
 		for k := range headerOverrideSource {
-			key := strings.TrimSpace(strings.ToLower(k))
-			if key == "" {
-				continue
-			}
+			key := strings.TrimSpace(k)
 			if key == headerPassthroughAllKey {
 				passAll = true
 				continue
 			}
-
-			var pattern string
-			switch {
-			case strings.HasPrefix(key, headerPassthroughRegexPrefix):
-				pattern = strings.TrimSpace(key[len(headerPassthroughRegexPrefix):])
-			case strings.HasPrefix(key, headerPassthroughRegexPrefixV2):
-				pattern = strings.TrimSpace(key[len(headerPassthroughRegexPrefixV2):])
-			default:
+			if !isHeaderPassthroughRuleKey(key) {
 				continue
 			}
+			_, pattern, _ := strings.Cut(key, ":")
+			pattern = strings.TrimSpace(pattern)
 
 			if pattern == "" {
 				return nil, types.NewError(fmt.Errorf("header passthrough regex pattern is empty: %q", k), types.ErrorCodeChannelHeaderOverrideInvalid)
@@ -257,7 +250,7 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 				}
 			}
 			value := strings.TrimSpace(c.Request.Header.Get(name))
-			if value == "" {
+			if value == "" || !info.AllowsClientHeader(name, value) {
 				continue
 			}
 			headerOverride[strings.ToLower(strings.TrimSpace(name))] = value
@@ -281,7 +274,7 @@ func processHeaderOverride(info *common.RelayInfo, c *gin.Context) (map[string]s
 			continue
 		}
 
-		value, include, err := applyHeaderOverridePlaceholders(str, c, info.ApiKey)
+		value, include, err := applyHeaderOverridePlaceholders(str, c, info)
 		if err != nil {
 			return nil, types.NewError(err, types.ErrorCodeChannelHeaderOverrideInvalid)
 		}

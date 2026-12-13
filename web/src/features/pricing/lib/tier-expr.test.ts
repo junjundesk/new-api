@@ -26,6 +26,7 @@ const NO_EXTRAS: ExtraTokenValues = {
   cacheReadTokens: 0,
   cacheCreateTokens: 0,
   cacheCreate1hTokens: 0,
+  cacheCreate12hTokens: 0,
   imageTokens: 0,
   imageOutputTokens: 0,
   audioInputTokens: 0,
@@ -82,6 +83,16 @@ describe('evalExprLocally request and time functions', () => {
     )
     assert.equal(result.error, null)
     assert.equal(result.cost, 1)
+  })
+
+  test('cc12h is available to expression estimation', () => {
+    const result = evalExprLocally('tier("base", p * 2 + cc12h * 8)', 1000, 0, {
+      ...NO_EXTRAS,
+      cacheCreate12hTokens: 80,
+    })
+    assert.equal(result.error, null)
+    assert.equal(result.cost, 2640)
+    assert.equal(result.matchedTier, 'base')
   })
 
   test('time functions fall back to UTC for an invalid timezone', () => {

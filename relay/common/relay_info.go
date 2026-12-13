@@ -63,6 +63,7 @@ type ChannelMeta struct {
 	ChannelBaseUrl        string
 	UsingChannelFallback  bool
 	FallbackModelOverride bool // this attempt matched an explicit endpoint-specific model name
+	fallbackHeaders       fallbackHeaderPolicy
 	// First upstream HTTP status, before status mappings. An accepted request
 	// must not be replayed because a later read or poll failed.
 	UpstreamStatusCode     int
@@ -300,6 +301,9 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 		channelMeta.ChannelOtherSettings = channelOtherSettings
 	}
 
+	if channelMeta.UsingChannelFallback {
+		channelMeta.fallbackHeaders = newFallbackHeaderPolicy(c.GetString(primaryKeyBeforeFallback), info.TokenKey, channelMeta)
+	}
 	if streamSupportedChannels[channelMeta.ChannelType] {
 		channelMeta.SupportStreamOptions = true
 	}

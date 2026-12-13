@@ -145,7 +145,7 @@ export function ChannelApiAccessSection(props: ChannelApiAccessSectionProps) {
                 </FormControl>
                 <FormDescription>
                   {t(
-                    'Upgraded realtime sessions are not retried. Static and passthrough header overrides are not sent to this endpoint.'
+                    'Upgraded realtime sessions are not retried. Non-credential header overrides and passthrough rules still apply. Use {api_key} for the fallback credential.'
                   )}
                 </FormDescription>
                 <FormMessage />

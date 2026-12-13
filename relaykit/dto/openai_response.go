@@ -329,9 +329,44 @@ type InputTokenDetails struct {
 	// input_tokens_details.cache_write_tokens (Responses). It is billed at the
 	// cache-creation price.
 	CacheWriteTokens int `json:"cache_write_tokens,omitempty"`
-	TextTokens       int `json:"text_tokens"`
-	AudioTokens      int `json:"audio_tokens"`
-	ImageTokens      int `json:"image_tokens"`
+	// CacheWriteTokensDetails splits OpenAI cache writes by their configured TTL.
+	CacheWriteTokensDetails *CacheWriteTokenDetails `json:"cache_write_tokens_details,omitempty"`
+	TextTokens              int                     `json:"text_tokens"`
+	AudioTokens             int                     `json:"audio_tokens"`
+	ImageTokens             int                     `json:"image_tokens"`
+}
+
+// CacheWriteTokenDetails contains the per-TTL breakdown reported by OpenAI.
+type CacheWriteTokenDetails struct {
+	TTL30mTokens int `json:"ttl_30m_tokens"`
+	TTL12hTokens int `json:"ttl_12h_tokens"`
+}
+
+func (d *CacheWriteTokenDetails) HasTokens() bool {
+	return d != nil && (d.TTL30mTokens != 0 || d.TTL12hTokens != 0)
+}
+
+// CacheWrite12hTokens returns the 12-hour subset bounded by total cache writes.
+func (d InputTokenDetails) CacheWrite12hTokens() int {
+	if d.CacheWriteTokensDetails == nil {
+		return 0
+	}
+	total := d.CacheCreationTokensTotal()
+	if d.CacheWriteTokensDetails.TTL12hTokens < 0 {
+		return 0
+	}
+	if d.CacheWriteTokensDetails.TTL12hTokens > total {
+		return total
+	}
+	return d.CacheWriteTokensDetails.TTL12hTokens
+}
+
+func (d InputTokenDetails) Clone() InputTokenDetails {
+	if d.CacheWriteTokensDetails != nil {
+		details := *d.CacheWriteTokensDetails
+		d.CacheWriteTokensDetails = &details
+	}
+	return d
 }
 
 // CacheCreationTokensTotal returns the cache-write token count regardless of
@@ -344,6 +379,16 @@ func (d InputTokenDetails) CacheCreationTokensTotal() int {
 	total := d.CachedCreationTokens
 	if d.CacheWriteTokens > total {
 		total = d.CacheWriteTokens
+	}
+	if total <= 0 && d.CacheWriteTokensDetails != nil {
+		ttl30m := max(d.CacheWriteTokensDetails.TTL30mTokens, 0)
+		ttl12h := max(d.CacheWriteTokensDetails.TTL12hTokens, 0)
+		total = ttl30m
+		if ttl12h > int(^uint(0)>>1)-total {
+			total = int(^uint(0) >> 1)
+		} else {
+			total += ttl12h
+		}
 	}
 	if total < 0 {
 		return 0

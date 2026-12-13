@@ -728,6 +728,62 @@ func TestBuildTieredTokenParams_GPT_NoCacheVar(t *testing.T) {
 	}
 }
 
+func TestBuildTieredTokenParams_GPT_12hCachePricing(t *testing.T) {
+	usage := &dto.Usage{
+		PromptTokens: 1000,
+		PromptTokensDetails: dto.InputTokenDetails{
+			CacheWriteTokens: 200,
+			CacheWriteTokensDetails: &dto.CacheWriteTokenDetails{
+				TTL30mTokens: 120,
+				TTL12hTokens: 80,
+			},
+		},
+	}
+
+	tests := []struct {
+		name     string
+		expr     string
+		wantP    float64
+		wantCC   float64
+		wantCC12 float64
+		wantCost float64
+	}{
+		{
+			name:     "separate 12h price",
+			expr:     `tier("base", p * 2 + cc * 4 + cc12h * 8)`,
+			wantP:    800,
+			wantCC:   120,
+			wantCC12: 80,
+			wantCost: 2720,
+		},
+		{
+			name:     "fallback to doubled cache-write price",
+			expr:     `tier("base", p * 2 + cc * 4)`,
+			wantP:    800,
+			wantCC:   280,
+			wantCost: 2720,
+		},
+		{
+			name:     "fallback to doubled input price",
+			expr:     `tier("base", p * 2)`,
+			wantP:    1080,
+			wantCost: 2160,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			params := BuildTieredTokenParams(usage, false, billingexpr.UsedVars(tt.expr))
+			assert.Equal(t, tt.wantP, params.P)
+			assert.Equal(t, tt.wantCC, params.CC)
+			assert.Equal(t, tt.wantCC12, params.CC12h)
+			cost, _, err := billingexpr.RunExpr(tt.expr, params)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantCost, cost)
+		})
+	}
+}
+
 func TestBuildTieredTokenParams_GPT_WithImage(t *testing.T) {
 	usage := &dto.Usage{
 		PromptTokens:     1000,
