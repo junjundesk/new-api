@@ -318,6 +318,7 @@ func SetApiRouter(router *gin.Engine) {
 		redemptionRoute.Use(middleware.AdminAuth())
 		{
 			redemptionRoute.GET("/", controller.SearchRedemptions)
+			redemptionRoute.GET("/stock", controller.GetRedemptionStock)
 			redemptionRoute.GET("/categories", controller.GetRedemptionCategories)
 			redemptionRoute.POST("/categories", controller.SaveRedemptionCategory)
 			redemptionRoute.GET("/categories/export", controller.ExportRedemptionCategoryConfig)

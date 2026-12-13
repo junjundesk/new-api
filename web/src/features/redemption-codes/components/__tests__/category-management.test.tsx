@@ -87,15 +87,17 @@ function CategoryNavigation() {
 function mockGet(data: {
   categories: () => RedemptionCategory[]
   rules?: () => unknown[]
+  stock?: () => { total: number; by_category: Record<number, number> }
 }) {
-  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
-    data: {
-      success: true,
-      data: url.includes('bonus-rules')
-        ? (data.rules?.() ?? [])
-        : data.categories(),
-    },
-  }))
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    let responseData: unknown = data.categories()
+    if (url.includes('bonus-rules')) {
+      responseData = data.rules?.() ?? []
+    } else if (url.endsWith('/stock')) {
+      responseData = data.stock?.() ?? { total: 0, by_category: {} }
+    }
+    return { data: { success: true, data: responseData } }
+  })
 }
 
 function renderCategories() {
@@ -128,6 +130,24 @@ afterEach(() => {
   useSystemConfigStore.setState({ config: previousConfig })
 })
 
+test('category navigation shows available stock and low or sold-out status', async () => {
+  mockGet({
+    categories: () => [tier, { id: 8, name: 'Empty', quota: 50000000 }],
+    stock: () => ({ total: 11, by_category: { 0: 1, 7: 10 } }),
+  })
+  renderCategories()
+
+  const standard = await screen.findByRole('button', { name: /10 available/ })
+  expect(within(standard).getByText('10 available')).toBeDefined()
+  expect(within(standard).getByTitle('Low stock')).toBeDefined()
+  const empty = await screen.findByRole('button', { name: /Sold out/ })
+  expect(within(empty).getByText('0 available')).toBeDefined()
+  expect(within(empty).getByTitle('Sold out')).toBeDefined()
+  expect(
+    screen.getByRole('button', { name: /All codes/ }).textContent
+  ).toContain('11 available')
+})
+
 test('creating a category selects it in both navigation controls without asking for a bonus', async () => {
   let categories: RedemptionCategory[] = []
   mockGet({ categories: () => categories })
@@ -157,7 +177,7 @@ test('creating a category selects it in both navigation controls without asking 
   expect(select.value).toBe('7')
   await user.selectOptions(select, '0')
   expect(
-    screen.getByRole('button', { name: 'Uncategorized', pressed: true })
+    screen.getByRole('button', { name: /Uncategorized/, pressed: true })
   ).toBeDefined()
 })
 

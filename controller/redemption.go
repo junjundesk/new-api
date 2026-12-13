@@ -43,6 +43,15 @@ func redemptionAdminError(c *gin.Context, err error) {
 	}
 }
 
+func GetRedemptionStock(c *gin.Context) {
+	stock, err := model.GetRedemptionStock()
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, stock)
+}
+
 func GetRedemptionCategories(c *gin.Context) {
 	categories, err := model.GetRedemptionCategories()
 	if err != nil {

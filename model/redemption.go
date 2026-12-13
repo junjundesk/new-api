@@ -34,6 +34,30 @@ func unusedRedemptions(query *gorm.DB) *gorm.DB {
 		common.RedemptionCodeStatusEnabled, common.GetTimestamp())
 }
 
+type RedemptionStock struct {
+	Total      int64         `json:"total"`
+	ByCategory map[int]int64 `json:"by_category"`
+}
+
+func GetRedemptionStock() (RedemptionStock, error) {
+	var rows []struct {
+		CategoryId int
+		Available  int64
+	}
+	err := unusedRedemptions(DB.Model(&Redemption{})).
+		Select("category_id, COUNT(*) AS available").
+		Group("category_id").Scan(&rows).Error
+	if err != nil {
+		return RedemptionStock{}, err
+	}
+	stock := RedemptionStock{ByCategory: make(map[int]int64, len(rows))}
+	for _, row := range rows {
+		stock.ByCategory[row.CategoryId] = row.Available
+		stock.Total += row.Available
+	}
+	return stock, nil
+}
+
 func SearchRedemptions(keyword, status string, categoryId *int, startIdx, num int) (redemptions []*Redemption, total int64, err error) {
 	err = DB.Transaction(func(tx *gorm.DB) error {
 		query := tx.Model(&Redemption{})

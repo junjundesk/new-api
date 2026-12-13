@@ -120,6 +120,7 @@ test('export shows one read-only JSON document and copies it without requesting 
     new Set([
       '/api/redemption/categories',
       '/api/redemption/bonus-rules',
+      '/api/redemption/stock',
       '/api/redemption/categories/export',
     ])
   )

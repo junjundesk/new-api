@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  CircleCheck,
+  CircleX,
   Download,
   Folder,
   FolderOpen,
@@ -24,9 +27,10 @@ import {
   Layers3,
   Pencil,
   Ticket,
+  TriangleAlert,
   Upload,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -35,6 +39,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { formatQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import { getRedemptionStock } from '../api'
 import type { RedemptionCategory } from '../types'
 import { RedemptionCategoryConfigDialog } from './redemption-category-config-dialog'
 import { RedemptionCategoryDialog } from './redemption-category-dialog'
@@ -48,9 +53,65 @@ type CategoryPanelProps = {
   retry: () => void
 }
 
+function StockBadge(props: { count?: number }) {
+  const { t } = useTranslation()
+  const count = props.count
+  if (count === undefined) return null
+
+  let Icon = CircleCheck
+  let color = 'text-green-700 dark:text-green-400'
+  let status = t('In stock')
+  if (count === 0) {
+    Icon = CircleX
+    color = 'text-red-700 dark:text-red-400'
+    status = t('Sold out')
+  } else if (count <= 10) {
+    Icon = TriangleAlert
+    color = 'text-orange-700 dark:text-orange-400'
+    status = t('Low stock')
+  }
+
+  return (
+    <span
+      className='ms-auto inline-flex shrink-0 items-center gap-1 text-xs font-medium tabular-nums'
+      title={status}
+    >
+      <Icon aria-hidden className={cn('size-3.5', color)} />
+      <span className='sr-only'>{status} · </span>
+      {t('{{count}} available', { count })}
+    </span>
+  )
+}
+
 export function RedemptionCategoryPanel(props: CategoryPanelProps) {
   const { t } = useTranslation()
-  const { categories, bonusRules, categoryId } = useRedemptions()
+  const queryClient = useQueryClient()
+  const { categories, bonusRules, categoryId, refreshTrigger } =
+    useRedemptions()
+  const stock = useQuery({
+    queryKey: ['redemptions', 'stock'],
+    queryFn: getRedemptionStock,
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: 'always',
+    refetchOnMount: 'always',
+  })
+  useEffect(() => {
+    if (refreshTrigger > 0) {
+      void queryClient.invalidateQueries({ queryKey: ['redemptions', 'stock'] })
+    }
+  }, [queryClient, refreshTrigger])
+  const available = (id?: number): number | undefined => {
+    if (stock.isError || !stock.data) return undefined
+    return id === undefined
+      ? stock.data.total
+      : (stock.data.by_category[id] ?? 0)
+  }
+  const optionStock = (id?: number): string => {
+    const count = available(id)
+    return count === undefined
+      ? ''
+      : ` · ${t('{{count}} available', { count })}`
+  }
   const bonusPercent = (id: number) => {
     const rule = bonusRules.find((entry) => entry.category_id === id)
     return rule ? ` · +${rule.bonus_rate_bps / 100}%` : ''
@@ -67,7 +128,7 @@ export function RedemptionCategoryPanel(props: CategoryPanelProps) {
   return (
     <aside
       aria-label={categoryLabel}
-      className='bg-card flex shrink-0 flex-col gap-2 rounded-xl border p-3 lg:w-56 xl:w-64'
+      className='bg-card flex shrink-0 flex-col gap-2 rounded-xl border p-3 lg:w-64 xl:w-72'
     >
       <div className='flex items-center justify-between gap-2'>
         <h3 className='flex items-center gap-2 text-sm font-semibold'>
@@ -116,13 +177,18 @@ export function RedemptionCategoryPanel(props: CategoryPanelProps) {
             )
           }
         >
-          <NativeSelectOption value=''>{t('All codes')}</NativeSelectOption>
+          <NativeSelectOption value=''>
+            {t('All codes')}
+            {optionStock()}
+          </NativeSelectOption>
           <NativeSelectOption value={0}>
             {t('Uncategorized')}
+            {optionStock(0)}
           </NativeSelectOption>
           {categories.map((category) => (
             <NativeSelectOption key={category.id} value={category.id}>
-              {category.name} · {formatQuota(category.quota)}
+              {category.name}
+              {optionStock(category.id)} · {formatQuota(category.quota)}
               {bonusPercent(category.id)}
             </NativeSelectOption>
           ))}
@@ -138,6 +204,18 @@ export function RedemptionCategoryPanel(props: CategoryPanelProps) {
           </Button>
         )}
       </div>
+      <div className='flex lg:hidden'>
+        <StockBadge count={available(categoryId)} />
+      </div>
+      {stock.isError && (
+        <Button
+          variant='outline'
+          size='sm'
+          onClick={() => void stock.refetch()}
+        >
+          {t('Reload stock')}
+        </Button>
+      )}
       <nav
         aria-label={categoryLabel}
         className='hidden min-h-0 flex-1 flex-col gap-1 overflow-y-auto lg:flex'
@@ -150,6 +228,7 @@ export function RedemptionCategoryPanel(props: CategoryPanelProps) {
         >
           <Ticket aria-hidden className='size-4' />
           {t('All codes')}
+          <StockBadge count={available()} />
         </button>
         <button
           type='button'
@@ -159,6 +238,7 @@ export function RedemptionCategoryPanel(props: CategoryPanelProps) {
         >
           <FolderOpen aria-hidden className='size-4' />
           {t('Uncategorized')}
+          <StockBadge count={available(0)} />
         </button>
         {categories.length > 0 && <div className='my-1 border-t' />}
         {categories.map((category) => (
@@ -186,11 +266,12 @@ export function RedemptionCategoryPanel(props: CategoryPanelProps) {
                 >
                   {category.name}
                 </span>
-                <span className='text-muted-foreground block text-xs tabular-nums'>
+                <span className='text-muted-foreground block truncate text-xs tabular-nums'>
                   {formatQuota(category.quota)}
                   {bonusPercent(category.id)}
                 </span>
               </span>
+              <StockBadge count={available(category.id)} />
             </button>
             <Button
               variant='ghost'

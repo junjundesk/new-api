@@ -63,6 +63,22 @@ export async function searchRedemptions(
   return res.data
 }
 
+export type RedemptionStock = {
+  total: number
+  by_category: Record<number, number>
+}
+
+export async function getRedemptionStock(): Promise<RedemptionStock> {
+  const res = await api.get<ApiResponse<RedemptionStock>>(
+    '/api/redemption/stock',
+    { skipBusinessError: true }
+  )
+  if (!res.data.success || !res.data.data?.by_category) {
+    throw new Error(res.data.message)
+  }
+  return res.data.data
+}
+
 export async function getRedemptionCategories(): Promise<RedemptionCategory[]> {
   const res = await api.get<ApiResponse<RedemptionCategory[]>>(
     '/api/redemption/categories'

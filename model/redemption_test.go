@@ -10,6 +10,34 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestRedemptionStockCountsOnlyRedeemableCodesByCategory(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&Redemption{}))
+	require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(&Redemption{}).Error)
+	t.Cleanup(func() {
+		require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(&Redemption{}).Error)
+	})
+
+	stock, err := GetRedemptionStock()
+	require.NoError(t, err)
+	assert.Equal(t, RedemptionStock{ByCategory: map[int]int64{}}, stock)
+
+	now := common.GetTimestamp()
+	codes := []Redemption{
+		{Key: "legacy", CategoryId: 0},
+		{Key: "active", CategoryId: 7},
+		{Key: "future", CategoryId: 7, ExpiredTime: now + 3600},
+		{Key: "expired", CategoryId: 7, ExpiredTime: now - 3600},
+		{Key: "disabled", CategoryId: 8, Status: common.RedemptionCodeStatusDisabled},
+		{Key: "used", CategoryId: 8, Status: common.RedemptionCodeStatusUsed},
+		{Key: "deleted", CategoryId: 8},
+	}
+	require.NoError(t, DB.Create(&codes).Error)
+	require.NoError(t, DB.Delete(&codes[6]).Error)
+	stock, err = GetRedemptionStock()
+	require.NoError(t, err)
+	assert.Equal(t, RedemptionStock{Total: 3, ByCategory: map[int]int64{0: 1, 7: 2}}, stock)
+}
+
 func TestSearchRedemptionsFiltersAndPaginates(t *testing.T) {
 	require.NoError(t, DB.AutoMigrate(&Redemption{}))
 	require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Unscoped().Delete(&Redemption{}).Error)
