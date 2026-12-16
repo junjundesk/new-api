@@ -3,18 +3,24 @@ package controller
 import (
 	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"gorm.io/gorm"
 )
 
@@ -71,6 +77,83 @@ func newChannelErrorTestContext(userId int, channelId int, channelName string, r
 	return c
 }
 
+func TestReasoningEffortVisibleInUserLogs(t *testing.T) {
+	setupProcessChannelErrorDB(t)
+	logs, export := common.LogConsumeEnabled, common.DataExportEnabled
+	common.LogConsumeEnabled, common.DataExportEnabled = true, false
+	t.Cleanup(func() { common.LogConsumeEnabled, common.DataExportEnabled = logs, export })
+
+	for i, tc := range []struct {
+		name, path, body, resolved, want string
+		format                           types.RelayFormat
+	}{
+		{
+			name: "native persistent responses", path: "/v1/responses", format: types.RelayFormatOpenAIResponses,
+			body: `{"model":"gpt-6.3-astra","input":"hi","reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}`, want: "persistent",
+		},
+		{
+			name: "chat passthrough", path: "/v1/chat/completions", format: types.RelayFormatOpenAI,
+			body: `{"model":"gpt-6.3-astra","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"persistent"}`, want: "persistent",
+		},
+		{
+			name: "fixed effort passthrough", path: "/v1/responses", format: types.RelayFormatOpenAIResponses,
+			body: `{"model":"gpt-6.3-astra","input":"hi","reasoning":{"effort":"xhigh"}}`, want: "xhigh",
+		},
+		{
+			name: "persistent model suffix", path: "/v1/responses", format: types.RelayFormatOpenAIResponses,
+			body: `{"model":"gpt-6.3-astra-persistent","input":"hi"}`, want: "persistent",
+		},
+		{
+			name: "resolved effort overrides request", path: "/v1/chat/completions", format: types.RelayFormatOpenAI,
+			body:     `{"model":"gpt-6.3-astra","messages":[{"role":"user","content":"hi"}],"reasoning_effort":"persistent"}`,
+			resolved: "high", want: "high",
+		},
+		{
+			name: "no explicit reasoning", path: "/v1/responses", format: types.RelayFormatOpenAIResponses,
+			body: `{"model":"gpt-6.3-astra","input":"hi"}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			userID := 940003 + i
+			ctx := newChannelErrorTestContext(userID, 22, "test-channel", tc.path)
+			ctx.Request = httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
+			ctx.Request.Header.Set("Content-Type", "application/json")
+			t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+			common.SetContextKey(ctx, constant.ContextKeyOriginalModel, gjson.Get(tc.body, "model").String())
+			common.SetContextKey(ctx, constant.ContextKeyChannelSetting, dto.ChannelSettings{PassThroughBodyEnabled: tc.resolved == ""})
+			req, err := helper.GetAndValidateRequest(ctx, tc.format)
+			require.NoError(t, err)
+			info, err := relaycommon.GenRelayInfo(ctx, tc.format, req, nil)
+			require.NoError(t, err)
+			info.InitChannelMeta(ctx)
+			if tc.resolved != "" {
+				info.SetReasoningEffort(tc.resolved)
+			}
+
+			model.RecordConsumeLog(ctx, userID, model.RecordConsumeLogParams{
+				ModelName: info.OriginModelName, Other: service.GenerateTextOtherInfo(ctx, info, 1, 1, 1, 0, 1, 0, 1),
+			})
+			upstreamErr := types.NewOpenAIError(fmt.Errorf("model unavailable"), types.ErrorCodeBadResponseStatusCode, 404)
+			processChannelError(ctx, info, *types.NewChannelError(22, 1, "test-channel", false, "", false), upstreamErr, false)
+
+			rows, _, err := model.GetUserLogs(userID, model.LogTypeUnknown, "", 0, 0, "", "", 0, 2, "", "", "", false)
+			require.NoError(t, err)
+			require.Len(t, rows, 2)
+			assert.ElementsMatch(t, []int{model.LogTypeConsume, model.LogTypeError}, []int{rows[0].Type, rows[1].Type})
+			for _, row := range rows {
+				other, err := common.StrToMap(row.Other)
+				require.NoError(t, err)
+				assert.NotContains(t, other, "admin_info")
+				if tc.want == "" {
+					assert.NotContains(t, other, "reasoning_effort")
+				} else {
+					assert.Equal(t, tc.want, other["reasoning_effort"], "log type %d", row.Type)
+				}
+			}
+		})
+	}
+}
+
 // TestProcessChannelErrorMarksSupersededAttemptsAdminOnly 验证同一次请求中已被
 // 后续尝试取代的中间失败只写管理员可见日志，而最终失败对用户可见。
 func TestProcessChannelErrorMarksSupersededAttemptsAdminOnly(t *testing.T) {
@@ -79,11 +162,11 @@ func TestProcessChannelErrorMarksSupersededAttemptsAdminOnly(t *testing.T) {
 
 	intermediate := newChannelErrorTestContext(userId, 11, "cn-channel", "/v1/chat/completions")
 	intermediateErr := types.NewOpenAIError(fmt.Errorf("model unavailable"), types.ErrorCodeBadResponseStatusCode, 404)
-	processChannelError(intermediate, *types.NewChannelError(11, 1, "cn-channel", false, "", true), intermediateErr, true)
+	processChannelError(intermediate, nil, *types.NewChannelError(11, 1, "cn-channel", false, "", true), intermediateErr, true)
 
 	final := newChannelErrorTestContext(userId, 12, "global-channel", "/v1/chat/completions")
 	finalErr := types.NewOpenAIError(fmt.Errorf("model unavailable"), types.ErrorCodeBadResponseStatusCode, 404)
-	processChannelError(final, *types.NewChannelError(12, 1, "global-channel", false, "", true), finalErr, false)
+	processChannelError(final, nil, *types.NewChannelError(12, 1, "global-channel", false, "", true), finalErr, false)
 
 	var rows []model.Log
 	require.NoError(t, db.Where("user_id = ?", userId).Order("id asc").Find(&rows).Error)
@@ -121,7 +204,7 @@ func TestProcessChannelErrorHidesMappedReasonFromUserLogs(t *testing.T) {
 	const userId = 940002
 	ctx := newChannelErrorTestContext(userId, 21, "upstream-channel", "/v1/chat/completions")
 	upstreamErr := types.NewOpenAIError(fmt.Errorf("上游服务返回了无效响应或当前不可用。请重试。"), types.ErrorCodeBadResponseStatusCode, 502)
-	processChannelError(ctx, *types.NewChannelError(21, 1, "upstream-channel", false, "", true), upstreamErr, false)
+	processChannelError(ctx, nil, *types.NewChannelError(21, 1, "upstream-channel", false, "", true), upstreamErr, false)
 
 	userLogs, total, err := model.GetUserLogs(userId, model.LogTypeUnknown, "", 0, 0, "", "", 0, 20, "", "", "", false)
 	require.NoError(t, err)

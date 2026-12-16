@@ -179,6 +179,27 @@ export function parseLogOther(other: string): LogOtherData | null {
   }
 }
 
+export function formatReasoningEffort(other: LogOtherData | null): {
+  label: string
+  variant: StatusBadgeProps['variant']
+} | null {
+  if (typeof other?.reasoning_effort !== 'string') return null
+  const label = other.reasoning_effort.trim()
+  if (!label) return null
+  switch (label) {
+    case 'persistent':
+      return { label, variant: 'info' }
+    case 'max':
+    case 'xhigh':
+    case 'high':
+      return { label, variant: 'orange' }
+    case 'medium':
+      return { label, variant: 'yellow' }
+    default:
+      return { label, variant: 'green' }
+  }
+}
+
 export function getRequestIpForDisplay(
   logIp: string,
   adminInfo: LogOtherData['admin_info'],

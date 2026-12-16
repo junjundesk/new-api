@@ -73,6 +73,7 @@ import {
   hasAnyCacheTokens,
   isViolationFeeLog,
   formatFirstTokenTime,
+  formatReasoningEffort,
   getFirstResponseTimeColor,
   getResponseTimeColor,
   getRequestIpForDisplay,
@@ -652,12 +653,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const useChannel = other?.admin_info?.use_channel
   const channelChain =
     useChannel && useChannel.length > 0 ? useChannel.join(' → ') : undefined
-  let reasoningEffortVariant: StatusBadgeProps['variant'] = 'green'
-  if (other?.reasoning_effort === 'high') {
-    reasoningEffortVariant = 'orange'
-  } else if (other?.reasoning_effort === 'medium') {
-    reasoningEffortVariant = 'yellow'
-  }
+  const effort = formatReasoningEffort(other)
 
   return (
     <Dialog
@@ -1105,13 +1101,13 @@ export function DetailsDialog(props: DetailsDialogProps) {
         )}
 
         {/* Reasoning effort */}
-        {other?.reasoning_effort && (
+        {effort && (
           <DetailRow
             label={t('Reasoning Effort')}
             value={
               <StatusBadge
-                label={other.reasoning_effort}
-                variant={reasoningEffortVariant}
+                label={effort.label}
+                variant={effort.variant}
                 size='sm'
                 copyable={false}
               />

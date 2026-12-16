@@ -54,6 +54,7 @@ import type { UsageLog } from '../../data/schema'
 import {
   formatModelName,
   formatRatioCompact,
+  formatReasoningEffort,
   getLogChannelGroup,
   getCommonLogColumnIp,
   getTieredBillingSummary,
@@ -800,9 +801,10 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
 
         const modelInfo = formatModelName(log, isAdmin)
         const other = parseLogOther(log.other)
+        const effort = formatReasoningEffort(other)
 
         return (
-          <div className='flex w-fit min-w-0 flex-col gap-0.5'>
+          <div className='flex w-fit max-w-full min-w-0 flex-col gap-0.5'>
             <div className='flex min-w-0 items-center gap-1.5'>
               <LogFallbackBadge
                 fallback={modelInfo.fallback}
@@ -814,6 +816,23 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
                 actualModel={modelInfo.actualModel}
               />
             </div>
+            {effort && (
+              <div
+                className='flex min-w-0 items-center gap-1 text-xs leading-none'
+                title={`${t('Reasoning Effort')}: ${effort.label}`}
+              >
+                <span className='text-muted-foreground truncate'>
+                  {t('Reasoning Effort')}
+                </span>
+                <StatusBadge
+                  label={effort.label}
+                  variant={effort.variant}
+                  type='text'
+                  copyable={false}
+                  className='max-w-32 shrink-0 text-xs'
+                />
+              </div>
+            )}
           </div>
         )
       },

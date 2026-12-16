@@ -77,7 +77,7 @@ func runFallbackAttempts(c *gin.Context, relayFormat types.RelayFormat, info *re
 		}
 
 		if result.channel != nil && result.channelFailure {
-			processChannelError(c, *types.NewChannelError(
+			processChannelError(c, info, *types.NewChannelError(
 				result.channel.Id,
 				result.channel.Type,
 				result.channel.Name,

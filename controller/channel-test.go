@@ -1012,7 +1012,7 @@ func performChannelTests(ctx context.Context, channels []*model.Channel, testUse
 		testedPrimary := result.context != nil && !common.GetContextKeyBool(result.context, constant.ContextKeyUsingChannelFallback)
 		// Never update a primary key's status from a different credential's probe.
 		if testedPrimary && allowDisable && isChannelEnabled && shouldBanChannel && channel.GetAutoBan() {
-			processChannelError(result.context, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(result.context, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, false)
+			processChannelError(result.context, nil, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(result.context, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, false)
 			summary.Disabled++
 		}
 

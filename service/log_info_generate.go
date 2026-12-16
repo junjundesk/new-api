@@ -69,6 +69,33 @@ func appendRequestPath(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other
 	}
 }
 
+// AppendReasoningEffort prefers the resolved effort. Pass-through channels
+// skip conversion, so fall back to the parsed request for logging only.
+func AppendReasoningEffort(other map[string]interface{}, info *relaycommon.RelayInfo) {
+	if info == nil || other == nil {
+		return
+	}
+	effort := info.ReasoningEffort
+	if effort == "" {
+		switch req := info.Request.(type) {
+		case *dto.OpenAIResponsesRequest:
+			if req.Reasoning.IsPersistent() || dto.HasPersistentReasoningSuffix(req.Model) {
+				effort = "persistent"
+			} else if req.Reasoning != nil {
+				effort = req.Reasoning.Effort
+			}
+		case *dto.GeneralOpenAIRequest:
+			effort = req.ReasoningEffort
+			if dto.HasPersistentReasoningSuffix(req.Model) {
+				effort = "persistent"
+			}
+		}
+	}
+	if effort != "" {
+		other["reasoning_effort"] = effort
+	}
+}
+
 func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, modelRatio, groupRatio, completionRatio float64,
 	cacheTokens int, cacheRatio float64, modelPrice float64, userGroupRatio float64) map[string]interface{} {
 	other := make(map[string]interface{})
@@ -80,9 +107,7 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	other["model_price"] = modelPrice
 	other["user_group_ratio"] = userGroupRatio
 	other["frt"] = float64(relayInfo.FirstResponseTime.UnixMilli() - relayInfo.StartTime.UnixMilli())
-	if relayInfo.ReasoningEffort != "" {
-		other["reasoning_effort"] = relayInfo.ReasoningEffort
-	}
+	AppendReasoningEffort(other, relayInfo)
 
 	isSystemPromptOverwritten := common.GetContextKeyBool(ctx, constant.ContextKeySystemPromptOverride)
 	if isSystemPromptOverwritten {
