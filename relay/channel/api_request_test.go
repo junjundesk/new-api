@@ -4,11 +4,28 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPersistentResponsesRespectsExplicitRelayTimeout(t *testing.T) {
+	original := common.RelayTimeout
+	t.Cleanup(func() { common.RelayTimeout = original })
+	info := &relaycommon.RelayInfo{RelayMode: relayconstant.RelayModeResponses, ReasoningEffort: "persistent"}
+	common.RelayTimeout = 0
+	assert.Equal(t, 24*time.Hour, relayNonStreamTimeout(info))
+	common.RelayTimeout = 75
+	assert.Equal(t, 75*time.Second, relayNonStreamTimeout(info))
+	common.RelayTimeout = 0
+	info.ReasoningEffort = "high"
+	assert.Equal(t, 10*time.Minute, relayNonStreamTimeout(info))
+}
 
 func TestProcessHeaderOverride_ChannelTestSkipsPassthroughRules(t *testing.T) {
 	t.Parallel()

@@ -120,3 +120,34 @@ func TestApplyTokenModelMapping(t *testing.T) {
 		})
 	}
 }
+
+func TestTokenMappingSwitchesResponsesReasoningMode(t *testing.T) {
+	for _, tt := range []struct {
+		name, effort, input, want string
+	}{
+		{
+			name: "persistent replaces fixed effort without replacing tools or summary", effort: "persistent",
+			input: `{"model":"alias","reasoning":{"effort":"max","summary":"auto"},"tools":[{"type":"web_search"}]}`,
+			want:  `{"model":"gpt-6.3-astra","reasoning":{"experimental":{"persistent":{"deadline":"24h"}},"summary":"auto"},"tools":[{"type":"web_search"},{"type":"clock"}]}`,
+		},
+		{
+			name: "fixed effort clears persistent settings", effort: "high",
+			input: `{"model":"alias","reasoning":{"experimental":{"persistent":{"deadline":"24h"}},"summary":"auto"}}`,
+			want:  `{"model":"gpt-6.3-astra","reasoning":{"effort":"high","summary":"auto"}}`,
+		},
+		{
+			name: "fixed effort overrides shorthand", effort: "low",
+			input: `{"model":"alias","reasoning":{"persistent":true}}`,
+			want:  `{"model":"gpt-6.3-astra","reasoning":{"effort":"low"}}`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newTokenMappingContext(t, "/v1/responses", tt.input, []setting.TokenModelMapping{
+				{SourceModel: "alias", TargetModel: "gpt-6.3-astra", ReasoningEffort: tt.effort},
+			})
+			t.Cleanup(func() { common.CleanupBodyStorage(c) })
+			require.NoError(t, applyTokenModelMapping(c, &ModelRequest{Model: "alias"}))
+			assert.JSONEq(t, tt.want, string(readCachedBody(t, c)))
+		})
+	}
+}

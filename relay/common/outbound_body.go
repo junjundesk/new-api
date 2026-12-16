@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/sjson"
 )
@@ -22,7 +23,9 @@ func NewPassthroughBody(c *gin.Context, info *RelayInfo) (io.Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.FallbackModelOverride {
+	responses, _ := info.Request.(*dto.OpenAIResponsesRequest)
+	persistent := responses != nil && responses.Reasoning.IsPersistent()
+	if !info.FallbackModelOverride && !persistent {
 		return common.NewReplayableBodyReader(storage), nil
 	}
 	contentType := c.ContentType()
@@ -39,11 +42,19 @@ func NewPassthroughBody(c *gin.Context, info *RelayInfo) (io.Reader, error) {
 			fields.Set("model", info.UpstreamModelName)
 			return strings.NewReader(fields.Encode()), nil
 		}
-		updated, err := sjson.SetBytes(data, "model", info.UpstreamModelName)
-		if err != nil {
-			return nil, err
+		if persistent {
+			data, err = dto.WithResponsesReasoning(data, "persistent")
+			if err != nil {
+				return nil, err
+			}
 		}
-		return bytes.NewReader(updated), nil
+		if info.FallbackModelOverride {
+			data, err = sjson.SetBytes(data, "model", info.UpstreamModelName)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return bytes.NewReader(data), nil
 	}
 
 	// Preserve the original boundary, part headers, filenames and unknown parts.

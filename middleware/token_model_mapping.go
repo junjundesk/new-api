@@ -5,6 +5,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting"
 
 	"github.com/gin-gonic/gin"
@@ -57,7 +58,14 @@ func applyTokenModelMapping(c *gin.Context, modelRequest *ModelRequest) error {
 		}
 	}
 	if matched.ReasoningEffort != "" {
-		if updated, err = sjson.SetBytes(updated, reasoningEffortPath(c.Request.URL.Path), matched.ReasoningEffort); err != nil {
+		path := c.Request.URL.Path
+		switch {
+		case path == "/v1/responses":
+			updated, err = dto.WithResponsesReasoning(updated, matched.ReasoningEffort)
+		case matched.ReasoningEffort != "persistent" || path == "/v1/chat/completions":
+			updated, err = sjson.SetBytes(updated, reasoningEffortPath(path), matched.ReasoningEffort)
+		}
+		if err != nil {
 			return err
 		}
 	}

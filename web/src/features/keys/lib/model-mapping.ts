@@ -32,6 +32,7 @@ export const REASONING_EFFORT_PRESETS = new Set([
   'high',
   'xhigh',
   'max',
+  'persistent',
 ])
 
 const INVALID_MODEL_NAME_PATTERN = /[\p{White_Space}\p{Cc}]/u

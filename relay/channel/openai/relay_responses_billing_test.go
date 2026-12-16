@@ -359,6 +359,34 @@ func TestOaiResponsesStreamHandlerBillsReportedUsageOnIncomplete(t *testing.T) {
 	assert.Equal(t, 18, usage.TotalTokens)
 }
 
+func TestPersistentStreamForwardsDeadlineAndSettlesIncompleteUsage(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	const deadline = `{"type":"response.output_item.done","item":{"type":"reasoning_deadline","id":"rd_1","deadline":"2026-12-17T12:00:00Z","reason":"activated"}}`
+	const expired = `{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"reasoning_deadline_exceeded"},"reasoning":{"experimental":{"persistent":{"deadline":"24h"}}},"usage":{"input_tokens":11,"output_tokens":7,"total_tokens":18}}}`
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	info := &relaycommon.RelayInfo{
+		ChannelMeta:     &relaycommon.ChannelMeta{UpstreamModelName: "gpt-6.3-astra"},
+		ReasoningEffort: "persistent",
+		DisablePing:     true,
+	}
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       io.NopCloser(strings.NewReader("data: " + deadline + "\n\ndata: " + expired + "\n\ndata: [DONE]\n\n")),
+	}
+	usage, apiErr := OaiResponsesStreamHandler(c, info, resp)
+	require.Nil(t, apiErr)
+	require.NotNil(t, usage)
+	assert.Contains(t, w.Body.String(), deadline)
+	assert.Contains(t, w.Body.String(), expired)
+	assert.Equal(t, 18, usage.TotalTokens)
+}
+
 // TestOaiResponsesStreamHandlerDoesNotBillPromptAfterExplicitFailure keeps the
 // failure escape hatch: an upstream that reports a failed response is not
 // charged for input tokens even though the stream emitted events.

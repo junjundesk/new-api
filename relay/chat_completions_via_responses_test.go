@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestIsResponsesEventStreamContentType(t *testing.T) {
@@ -95,6 +96,71 @@ func newResponsesUpstreamInfo(baseURL string, relayFormat relaykittypes.RelayFor
 		RelayMode:      relayMode,
 		RequestURLPath: requestURLPath,
 	}
+}
+
+func TestChatViaResponsesUsesPersistentReasoning(t *testing.T) {
+	service.InitHttpClient()
+	gin.SetMode(gin.TestMode)
+	var upstreamBody []byte
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"resp_1","object":"response","status":"completed","model":"gpt-6.3-astra","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}`))
+	}))
+	defer upstream.Close()
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	info := newResponsesUpstreamInfo(upstream.URL, relaykittypes.RelayFormatOpenAI, relayconstant.RelayModeChatCompletions, c.Request.URL.Path)
+	info.UpstreamModelName = "gpt-6.3-astra"
+	usage, apiErr := chatCompletionsViaResponses(c, info, &openai.Adaptor{}, &dto.GeneralOpenAIRequest{
+		Model: info.UpstreamModelName, ReasoningEffort: "persistent",
+		Messages: []dto.Message{{Role: "user", Content: "hi"}},
+	})
+	require.Nil(t, apiErr)
+	require.NotNil(t, usage)
+	assert.Equal(t, 5, usage.TotalTokens)
+	var payload map[string]any
+	require.NoError(t, common.Unmarshal(upstreamBody, &payload))
+	assert.NotContains(t, payload, "reasoning_effort")
+	assert.Equal(t, map[string]any{
+		"experimental": map[string]any{"persistent": map[string]any{"deadline": "24h"}},
+		"summary":      "detailed",
+	}, payload["reasoning"])
+	assert.Equal(t, []any{map[string]any{"type": "clock"}}, payload["tools"])
+	assert.Equal(t, "persistent", info.ReasoningEffort)
+}
+
+func TestOpenAIChatPersistentUsesResponsesRoute(t *testing.T) {
+	service.InitHttpClient()
+	gin.SetMode(gin.TestMode)
+	var path string
+	var body []byte
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		body, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"message":"model not available","type":"invalid_request_error"}}`))
+	}))
+	defer upstream.Close()
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, upstream.URL)
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, "gpt-6.3-astra-persistent")
+	info := relaycommon.GenRelayInfoOpenAI(c, &dto.GeneralOpenAIRequest{
+		Model: "gpt-6.3-astra-persistent", Messages: []dto.Message{{Role: "user", Content: "hi"}},
+	})
+	apiErr := TextHelper(c, info)
+	require.NotNil(t, apiErr)
+	assert.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
+	assert.Equal(t, "/v1/responses", path)
+	assert.Equal(t, "gpt-6.3-astra", gjson.GetBytes(body, "model").String())
+	assert.Equal(t, "24h", gjson.GetBytes(body, "reasoning.experimental.persistent.deadline").String())
+	assert.Equal(t, "clock", gjson.GetBytes(body, "tools.0.type").String())
+	assert.False(t, gjson.GetBytes(body, "reasoning.effort").Exists())
 }
 
 // 固定 responses 渠道必须把 Gemini 客户端请求转成 responses 发上游，

@@ -1029,10 +1029,12 @@ func (r *OpenAIResponsesRequest) GetToolsMap() []map[string]any {
 }
 
 type Reasoning struct {
-	Effort  string          `json:"effort,omitempty"`
-	Summary string          `json:"summary,omitempty"`
-	Mode    json.RawMessage `json:"mode,omitempty"`
-	Context json.RawMessage `json:"context,omitempty"`
+	Effort       string                 `json:"effort,omitempty"`
+	Summary      string                 `json:"summary,omitempty"`
+	Mode         json.RawMessage        `json:"mode,omitempty"`
+	Context      json.RawMessage        `json:"context,omitempty"`
+	Experimental *ReasoningExperimental `json:"experimental,omitempty"`
+	Persistent   *bool                  `json:"persistent,omitempty"` // Gateway shorthand, normalized before relay.
 }
 
 type Input struct {

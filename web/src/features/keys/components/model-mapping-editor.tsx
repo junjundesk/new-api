@@ -139,6 +139,7 @@ function ModelMappingRow(props: ModelMappingRowProps) {
     { value: 'high', label: t('High') },
     { value: 'xhigh', label: t('Extra high') },
     { value: 'max', label: t('Maximum') },
+    { value: 'persistent', label: t('Persistent (Responses)') },
     { value: 'custom', label: t('Custom') },
   ]
 

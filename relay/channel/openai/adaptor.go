@@ -630,18 +630,31 @@ func detectImageMimeType(filename string) string {
 func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommon.RelayInfo, request dto.OpenAIResponsesRequest) (any, error) {
 	//  转换模型推理力度后缀
 	effort, originModel := reasoning.ParseOpenAIReasoningEffortFromModelSuffix(request.Model)
+	if dto.HasPersistentReasoningSuffix(request.Model) && (info == nil || info.RelayMode != relayconstant.RelayModeResponsesCompact) {
+		effort, originModel = "persistent", strings.TrimSuffix(request.Model, "-persistent")
+	}
 	if effort != "" {
-		if request.Reasoning == nil {
-			request.Reasoning = &dto.Reasoning{
-				Effort: effort,
-			}
-		} else {
-			request.Reasoning.Effort = effort
+		var updated dto.Reasoning
+		if request.Reasoning != nil {
+			updated = *request.Reasoning
 		}
+		updated.Effort = effort
+		if effort != "persistent" {
+			updated.Persistent = nil
+			updated.Experimental = nil
+		}
+		request.Reasoning = &updated
 		request.Model = originModel
 	}
-	if info != nil && request.Reasoning != nil && request.Reasoning.Effort != "" {
-		info.ReasoningEffort = request.Reasoning.Effort
+	if err := request.NormalizePersistentReasoning(); err != nil {
+		return nil, err
+	}
+	if info != nil && request.Reasoning != nil {
+		if request.Reasoning.IsPersistent() {
+			info.ReasoningEffort = "persistent"
+		} else if request.Reasoning.Effort != "" {
+			info.ReasoningEffort = request.Reasoning.Effort
+		}
 	}
 	return request, nil
 }

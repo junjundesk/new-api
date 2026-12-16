@@ -11,10 +11,31 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPersistentPassthroughPreservesExtensionsAndFallbackModel(t *testing.T) {
+	const original = `{"model":"alias","input":"hi","provider_extension":9007199254740993,"reasoning":{"effort":"persistent","summary":"auto"},"tools":[{"type":"clock"}]}`
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(original))
+	c.Request.Header.Set("Content-Type", "application/json")
+	defer common.CleanupBodyStorage(c)
+	var request dto.OpenAIResponsesRequest
+	require.NoError(t, common.UnmarshalJsonStr(original, &request))
+	require.NoError(t, request.NormalizePersistentReasoning())
+	info := GenRelayInfoResponses(c, &request)
+	info.ChannelMeta = &ChannelMeta{FallbackModelOverride: true, UpstreamModelName: "backup"}
+	body, err := NewPassthroughBody(c, info)
+	require.NoError(t, err)
+	out, err := io.ReadAll(body)
+	require.NoError(t, err)
+	assert.Contains(t, string(out), `"provider_extension":9007199254740993`)
+	assert.JSONEq(t, `{"model":"backup","input":"hi","provider_extension":9007199254740993,"reasoning":{"experimental":{"persistent":{"deadline":"24h"}},"summary":"auto"},"tools":[{"type":"clock"}]}`, string(out))
+	assert.Equal(t, "persistent", info.ReasoningEffort)
+}
 
 func TestFallbackPassthroughPreservesUnknownJSONAndClientBody(t *testing.T) {
 	const original = `{"model":"alias","input":{"model":"embedded"},"provider_extension":9007199254740993}`

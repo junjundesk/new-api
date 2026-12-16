@@ -520,11 +520,13 @@ func relayCheckRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// relayNonStreamTimeout 返回非流式请求的整体超时：RELAY_TIMEOUT（单位秒）
-// 显式设置时优先使用，未设置时默认 600s。流式请求不设整体超时，只保留空闲检测。
-func relayNonStreamTimeout() time.Duration {
+// Explicit relay limits take priority over the Responses reasoning deadline.
+func relayNonStreamTimeout(info *common.RelayInfo) time.Duration {
 	if common2.RelayTimeout > 0 {
 		return time.Duration(common2.RelayTimeout) * time.Second
+	}
+	if info.RelayMode == constant.RelayModeResponses && info.ReasoningEffort == "persistent" {
+		return 24 * time.Hour
 	}
 	return 600 * time.Second
 }
@@ -573,8 +575,12 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	// 非流式请求加整体超时，避免上游返回 200 后挂起导致请求永不返回。
 	// 超时 context 通过响应体包装在 Close 时释放，因此能覆盖 body 读取阶段。
 	var timeoutCancel context.CancelFunc
+	if info.RelayMode == constant.RelayModeResponses && info.ReasoningEffort == "persistent" {
+		// A disconnected foreground client must not leave a day-long relay running.
+		req = req.WithContext(c.Request.Context())
+	}
 	if !info.IsStream && req != nil {
-		ctx, cancel := context.WithTimeout(req.Context(), relayNonStreamTimeout())
+		ctx, cancel := context.WithTimeout(req.Context(), relayNonStreamTimeout(info))
 		req = req.WithContext(ctx)
 		timeoutCancel = cancel
 	}

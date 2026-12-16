@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { cleanup, render } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { TokenModelMapping } from '../../types'
@@ -49,6 +50,26 @@ function renderEditor(value: TokenModelMapping[], models?: string[]) {
 }
 
 const groupModels = ['gpt-4', 'gpt-4o', 'claude-sonnet-4-5']
+
+it('selects persistent reasoning and reopens it as a preset instead of a custom effort', async () => {
+  const user = userEvent.setup()
+  const mapping = { source_model: 'alias', target_model: 'gpt-6.3-astra' }
+  const onChange = vi.fn()
+  const view = render(
+    <ModelMappingEditor value={[mapping]} onChange={onChange} />
+  )
+  await user.click(view.getByLabelText('Reasoning effort'))
+  await user.click(await view.findByRole('option', { name: /Persistent/ }))
+  const saved = { ...mapping, reasoning_effort: 'persistent' }
+  expect(onChange).toHaveBeenCalledWith([saved])
+
+  view.unmount()
+  const reopened = renderEditor([saved])
+  expect(reopened.getByLabelText('Reasoning effort').textContent).toMatch(
+    /Persistent/
+  )
+  expect(reopened.queryByLabelText('Custom reasoning effort')).toBeNull()
+})
 
 describe('ModelMappingEditor shadowing hint', () => {
   it('warns that a group model name will be overridden without blocking the row', () => {

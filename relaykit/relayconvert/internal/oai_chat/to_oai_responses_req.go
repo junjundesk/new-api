@@ -440,6 +440,9 @@ func ChatCompletionsRequestToResponsesRequest(req *dto.GeneralOpenAIRequest) (*d
 			Effort:  req.ReasoningEffort,
 			Summary: "detailed",
 		}
+		if err := out.NormalizePersistentReasoning(); err != nil {
+			return nil, err
+		}
 	}
 
 	return out, nil

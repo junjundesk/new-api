@@ -251,6 +251,7 @@
     "Add fallback endpoint model": "添加兜底渠道模型",
     "Add Fallback Model": "添加备用模型",
     "Fallback endpoint model": "兜底渠道上游模型名",
+    "Persistent (Responses)": "持续推理（Responses）",
     "Remove fallback endpoint model": "移除兜底渠道模型",
     "Only used when retrying on the fallback endpoint. Leave blank to use the primary model mapping.": "仅在切换到兜底地址重试时使用。留空则沿用主渠道的模型映射。",
     "Enter a valid source model and one fallback endpoint model per mapping.": "每条兜底映射需填写有效的原模型名和一个兜底渠道上游模型名。",

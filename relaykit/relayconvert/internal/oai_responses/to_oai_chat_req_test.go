@@ -12,6 +12,13 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestResponsesToChatRejectsPersistentReasoningInsteadOfDroppingIt(t *testing.T) {
+	var request dto.OpenAIResponsesRequest
+	require.NoError(t, kitutil.Unmarshal([]byte(`{"model":"gpt-6.3-astra","input":"hi","reasoning":{"experimental":{"persistent":{"deadline":"24h"}}},"tools":[{"type":"clock"}]}`), &request))
+	_, err := ResponsesRequestToChatCompletionsRequest(&request)
+	require.ErrorContains(t, err, "persistent reasoning")
+}
+
 func TestResponsesRequestToChatCompletionsRequestInstructionsAndScalarInput(t *testing.T) {
 	stream := true
 	temperature := 0.0

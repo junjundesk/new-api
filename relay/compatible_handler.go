@@ -78,9 +78,20 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		// 客户端格式原样发给上游。
 		passThrough = false
 	}
-	if info.RelayMode == relayconstant.RelayModeChatCompletions &&
-		!passThrough &&
-		service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName) {
+	useResponses := false
+	if info.RelayMode == relayconstant.RelayModeChatCompletions {
+		useResponses = !passThrough && service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName)
+		// Persistent is a Responses mode, not a Chat Completions effort value.
+		if request.ReasoningEffort == "persistent" || dto.HasPersistentReasoningSuffix(request.Model) {
+			switch info.ChannelType {
+			case constant.ChannelTypeOpenAIChat:
+				return types.NewErrorWithStatusCode(fmt.Errorf("persistent reasoning requires an OpenAI Responses upstream"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+			case constant.ChannelTypeOpenAI, constant.ChannelTypeOpenAIResponses:
+				useResponses = true
+			}
+		}
+	}
+	if useResponses {
 		applySystemPromptIfNeeded(c, info, request)
 		usage, newApiErr := chatCompletionsViaResponses(c, info, adaptor, request)
 		if newApiErr != nil {

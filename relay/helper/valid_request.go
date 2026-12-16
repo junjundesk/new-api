@@ -132,7 +132,11 @@ func exceedsMaxTokensLimit(values ...*uint) bool {
 
 func GetAndValidateResponsesRequest(c *gin.Context) (*dto.OpenAIResponsesRequest, error) {
 	request := &dto.OpenAIResponsesRequest{}
-	err := common.UnmarshalBodyReusable(c, request)
+	wire := struct {
+		*dto.OpenAIResponsesRequest
+		Background *bool `json:"background,omitempty"`
+	}{OpenAIResponsesRequest: request}
+	err := common.UnmarshalBodyReusable(c, &wire)
 	if err != nil {
 		return nil, err
 	}
@@ -144,6 +148,12 @@ func GetAndValidateResponsesRequest(c *gin.Context) (*dto.OpenAIResponsesRequest
 	}
 	if exceedsMaxTokensLimit(request.MaxOutputTokens) {
 		return nil, errors.New("max_output_tokens is invalid")
+	}
+	if (request.Reasoning.IsPersistent() || dto.HasPersistentReasoningSuffix(request.Model)) && lo.FromPtr(wire.Background) {
+		return nil, errors.New("persistent reasoning requires background=false on this gateway; use stream=true for long requests")
+	}
+	if err := request.NormalizePersistentReasoning(); err != nil {
+		return nil, err
 	}
 	return request, nil
 }

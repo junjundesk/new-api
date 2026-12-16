@@ -251,6 +251,7 @@
     "Add fallback endpoint model": "Add fallback endpoint model",
     "Add Fallback Model": "Add Fallback Model",
     "Fallback endpoint model": "Fallback endpoint model",
+    "Persistent (Responses)": "Persistent (Responses)",
     "Remove fallback endpoint model": "Remove fallback endpoint model",
     "Only used when retrying on the fallback endpoint. Leave blank to use the primary model mapping.": "Only used when retrying on the fallback endpoint. Leave blank to use the primary model mapping.",
     "Enter a valid source model and one fallback endpoint model per mapping.": "Enter a valid source model and one fallback endpoint model per mapping.",
