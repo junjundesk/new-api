@@ -1191,6 +1191,9 @@ func (channel *Channel) ValidateSettings() error {
 	if err := channelParams.ValidateHTTPTransport(); err != nil {
 		return err
 	}
+	if err := channelParams.ValidateReasoningEffort(); err != nil {
+		return err
+	}
 	if err := channelParams.ValidateModelGroupRatios(); err != nil {
 		return err
 	}

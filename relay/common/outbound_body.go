@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/sjson"
 )
@@ -25,7 +26,12 @@ func NewPassthroughBody(c *gin.Context, info *RelayInfo) (io.Reader, error) {
 	}
 	responses, _ := info.Request.(*dto.OpenAIResponsesRequest)
 	persistent := responses != nil && responses.Reasoning.IsPersistent()
-	if !info.FallbackModelOverride && !persistent {
+	effort := info.forcedReasoningEffort()
+	format := info.GetFinalRequestRelayFormat()
+	if format == "" {
+		format = info.RelayFormat
+	}
+	if !info.FallbackModelOverride && !persistent && effort == "" {
 		return common.NewReplayableBodyReader(storage), nil
 	}
 	contentType := c.ContentType()
@@ -48,7 +54,19 @@ func NewPassthroughBody(c *gin.Context, info *RelayInfo) (io.Reader, error) {
 				return nil, err
 			}
 		}
-		if info.FallbackModelOverride {
+		if effort != "" && strings.Contains(contentType, "json") {
+			data, err = ApplyReasoningEffortToBody(data, format, info.UpstreamModelName, effort)
+			if err != nil {
+				return nil, err
+			}
+			if format == types.RelayFormatOpenAI ||
+				format == types.RelayFormatOpenAIResponses ||
+				format == types.RelayFormatClaude ||
+				format == types.RelayFormatGemini {
+				info.SetReasoningEffort(effort)
+			}
+		}
+		if info.FallbackModelOverride && format != types.RelayFormatGemini {
 			data, err = sjson.SetBytes(data, "model", info.UpstreamModelName)
 			if err != nil {
 				return nil, err

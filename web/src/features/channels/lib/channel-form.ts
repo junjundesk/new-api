@@ -341,6 +341,7 @@ const channelFormFields = z
     model_group_ratios: modelGroupRatioRowsSchema.optional(),
     force_format: z.boolean().optional(),
     thinking_to_content: z.boolean().optional(),
+    reasoning_effort: z.enum(['follow', 'medium', 'high', 'xhigh', 'max']),
     proxy: z
       .string()
       .optional()
@@ -601,6 +602,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   model_group_ratios: [],
   force_format: false,
   thinking_to_content: false,
+  reasoning_effort: 'follow',
   proxy: '',
   http_protocol: HTTP_PROTOCOL_AUTO,
   http2_connection_shards: 1,
@@ -643,6 +645,12 @@ export function transformChannelToFormDefaults(
     model_group_ratios: [] as { model: string; ratio: string }[],
     force_format: false,
     thinking_to_content: false,
+    reasoning_effort: 'follow' as
+      | 'follow'
+      | 'medium'
+      | 'high'
+      | 'xhigh'
+      | 'max',
     proxy: '',
     http_protocol: HTTP_PROTOCOL_AUTO as 'auto' | 'http1',
     http2_connection_shards: 1,
@@ -668,6 +676,16 @@ export function transformChannelToFormDefaults(
           : [],
         force_format: parsed.force_format || false,
         thinking_to_content: parsed.thinking_to_content || false,
+        reasoning_effort: ['follow', 'medium', 'high', 'xhigh', 'max'].includes(
+          parsed.reasoning_effort
+        )
+          ? (parsed.reasoning_effort as
+              | 'follow'
+              | 'medium'
+              | 'high'
+              | 'xhigh'
+              | 'max')
+          : 'follow',
         proxy: parsed.proxy || '',
         http_protocol: protocol,
         http2_connection_shards: protocol === HTTP_PROTOCOL_HTTP1 ? 1 : shards,
@@ -811,6 +829,11 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     system_prompt: formData.system_prompt || '',
     system_prompt_override: formData.system_prompt_override || false,
     claude_code_compat: formData.claude_code_compat || false,
+  }
+
+  delete settingObj.reasoning_effort
+  if (formData.reasoning_effort !== 'follow') {
+    settingObj.reasoning_effort = formData.reasoning_effort
   }
 
   const protocol = normalizeHttpProtocol(formData.http_protocol)

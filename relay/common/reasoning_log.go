@@ -23,6 +23,16 @@ func (info *RelayInfo) ReasoningEffortForLog() string {
 	return requestReasoningEffort(info.Request)
 }
 
+func (info *RelayInfo) ResetReasoningEffortForAttempt() {
+	if info == nil {
+		return
+	}
+	info.ReasoningEffort = requestReasoningEffort(info.Request)
+	if info.ChannelMeta != nil {
+		info.ChannelMeta.logReasoningEffort = ""
+	}
+}
+
 func requestReasoningEffort(request any) string {
 	// Adaptors may return either a DTO value or its pointer.
 	switch req := request.(type) {

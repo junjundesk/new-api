@@ -155,6 +155,7 @@ func runRelayAttempt(c *gin.Context, relayFormat types.RelayFormat, relayInfo *r
 
 func dispatchRelayRequest(c *gin.Context, relayFormat types.RelayFormat, relayInfo *relaycommon.RelayInfo, channel *model.Channel) relayAttemptResult {
 	// Every attempt rebuilds the provider request from the client's original format.
+	relayInfo.ResetReasoningEffortForAttempt()
 	relayInfo.RequestConversionChain = append(relayInfo.RequestConversionChain[:0], relayFormat)
 	relayInfo.FinalRequestRelayFormat = ""
 	bodyStorage, bodyErr := common.GetBodyStorage(c)

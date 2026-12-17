@@ -20,6 +20,7 @@ type ChannelSettings struct {
 	ModelGroupRatios       map[string]*float64 `json:"model_group_ratios,omitempty"`
 	ForceFormat            bool                `json:"force_format,omitempty"`
 	ThinkingToContent      bool                `json:"thinking_to_content,omitempty"`
+	ReasoningEffort        string              `json:"reasoning_effort,omitempty"`
 	Proxy                  string              `json:"proxy"`
 	PassThroughBodyEnabled bool                `json:"pass_through_body_enabled,omitempty"`
 	SystemPrompt           string              `json:"system_prompt,omitempty"`
@@ -35,6 +36,33 @@ type ChannelSettings struct {
 	HTTP2ConnectionShards int `json:"http2_connection_shards,omitempty"`
 	// EagerChatText flushes plain native chat text without waiting for another SSE event.
 	EagerChatText bool `json:"eager_chat_text,omitempty"`
+}
+
+const (
+	ReasoningEffortFollow = "follow"
+	ReasoningEffortMedium = "medium"
+	ReasoningEffortHigh   = "high"
+	ReasoningEffortXHigh  = "xhigh"
+	ReasoningEffortMax    = "max"
+)
+
+func (s *ChannelSettings) ForcedReasoningEffort() string {
+	if s == nil || s.ReasoningEffort == "" || s.ReasoningEffort == ReasoningEffortFollow {
+		return ""
+	}
+	return s.ReasoningEffort
+}
+
+func (s *ChannelSettings) ValidateReasoningEffort() error {
+	if s == nil {
+		return nil
+	}
+	switch s.ReasoningEffort {
+	case "", ReasoningEffortFollow, ReasoningEffortMedium, ReasoningEffortHigh, ReasoningEffortXHigh, ReasoningEffortMax:
+		return nil
+	default:
+		return fmt.Errorf("invalid reasoning_effort: %s", s.ReasoningEffort)
+	}
 }
 
 const (
@@ -123,15 +151,15 @@ func (s *ChannelOtherSettings) IsOpenRouterEnterprise() bool {
 }
 
 const (
-	advancedCustomConverterNone                        = "none"
-	advancedCustomConverterClaudeMessagesToOpenAIChat  = "anthropic_messages_to_openai_chat_completions"
-	advancedCustomConverterOpenAIChatToClaudeMessages  = "openai_chat_completions_to_anthropic_messages"
-	advancedCustomConverterOpenAIChatToOpenAIResponses = "openai_chat_completions_to_openai_responses"
-	advancedCustomConverterOpenAIResponsesToOpenAIChat = "openai_responses_to_openai_chat_completions"
-	advancedCustomConverterOpenAIResponsesToGemini     = "openai_responses_to_gemini_generate_content"
+	advancedCustomConverterNone                            = "none"
+	advancedCustomConverterClaudeMessagesToOpenAIChat      = "anthropic_messages_to_openai_chat_completions"
+	advancedCustomConverterOpenAIChatToClaudeMessages      = "openai_chat_completions_to_anthropic_messages"
+	advancedCustomConverterOpenAIChatToOpenAIResponses     = "openai_chat_completions_to_openai_responses"
+	advancedCustomConverterOpenAIResponsesToOpenAIChat     = "openai_responses_to_openai_chat_completions"
+	advancedCustomConverterOpenAIResponsesToGemini         = "openai_responses_to_gemini_generate_content"
 	advancedCustomConverterOpenAIResponsesToClaudeMessages = "openai_responses_to_claude_messages"
-	advancedCustomConverterGeminiContentToOpenAIChat   = "gemini_generate_content_to_openai_chat_completions"
-	advancedCustomConverterOpenAIChatToGeminiContent   = "openai_chat_completions_to_gemini_generate_content"
+	advancedCustomConverterGeminiContentToOpenAIChat       = "gemini_generate_content_to_openai_chat_completions"
+	advancedCustomConverterOpenAIChatToGeminiContent       = "openai_chat_completions_to_gemini_generate_content"
 )
 
 const (

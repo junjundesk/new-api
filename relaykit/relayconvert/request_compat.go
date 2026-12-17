@@ -31,6 +31,10 @@ func ApplyGeminiThinkingConfig(geminiRequest *dto.GeminiChatRequest, info convme
 	sharedgemini.ApplyThinkingConfig(geminiRequest, info, oaiRequest...)
 }
 
+func ApplyGeminiReasoningEffort(config *dto.GeminiThinkingConfig, modelName string, effort string) {
+	sharedgemini.ApplyReasoningEffort(config, modelName, effort)
+}
+
 func ChatCompletionsRequestToResponsesRequest(req *dto.GeneralOpenAIRequest) (*dto.OpenAIResponsesRequest, error) {
 	return oaichat.ChatCompletionsRequestToResponsesRequest(req)
 }

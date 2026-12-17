@@ -147,6 +147,44 @@ func ApplyThinkingConfig(geminiRequest *dto.GeminiChatRequest, info convmeta.Met
 	}
 }
 
+func ApplyReasoningEffort(config *dto.GeminiThinkingConfig, modelName string, effort string) {
+	if config == nil {
+		return
+	}
+
+	modelName = strings.TrimPrefix(strings.ToLower(modelName), "models/")
+	config.IncludeThoughts = true
+	if strings.HasPrefix(modelName, "gemini-2.5") {
+		maxBudget := flash25MaxBudget
+		if isNew25ProModel(modelName) {
+			maxBudget = pro25MaxBudget
+		} else if is25FlashLiteModel(modelName) {
+			maxBudget = flash25LiteMaxBudget
+		}
+
+		budget := maxBudget
+		switch effort {
+		case "medium":
+			budget = maxBudget / 2
+		case "high":
+			budget = maxBudget * 80 / 100
+		}
+		config.ThinkingLevel = ""
+		config.ThinkingBudget = kitutil.GetPointer(clampThinkingBudget(modelName, budget))
+		return
+	}
+
+	config.ThinkingBudget = nil
+	switch effort {
+	case "medium":
+		config.ThinkingLevel = "MEDIUM"
+	case "high", "xhigh", "max":
+		config.ThinkingLevel = "HIGH"
+	default:
+		config.ThinkingLevel = ""
+	}
+}
+
 func ParseStopSequences(stop any) []string {
 	if stop == nil {
 		return nil

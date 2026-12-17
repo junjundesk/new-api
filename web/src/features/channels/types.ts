@@ -109,6 +109,7 @@ export interface ChannelSettings {
   model_group_ratios?: Record<string, number>
   force_format?: boolean
   thinking_to_content?: boolean
+  reasoning_effort?: 'follow' | 'medium' | 'high' | 'xhigh' | 'max'
   proxy?: string
   pass_through_body_enabled?: boolean
   system_prompt?: string
@@ -399,6 +400,7 @@ export interface ChannelFormData {
   header_override?: string
   settings?: string
   other?: string
+  reasoning_effort?: 'follow' | 'medium' | 'high' | 'xhigh' | 'max'
   // Multi-key specific
   multi_key_mode?: 'single' | 'batch' | 'multi_to_single'
   multi_key_type?: 'random' | 'polling'

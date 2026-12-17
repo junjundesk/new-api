@@ -134,6 +134,22 @@ func TestChannelValidateSettingsRejectsInvalidHTTPTransport(t *testing.T) {
 	}
 }
 
+func TestChannelValidateSettingsReasoningEffort(t *testing.T) {
+	for _, effort := range []string{"", dto.ReasoningEffortFollow, dto.ReasoningEffortMedium, dto.ReasoningEffortHigh, dto.ReasoningEffortXHigh, dto.ReasoningEffortMax} {
+		t.Run("accepts "+effort, func(t *testing.T) {
+			channel := &Channel{}
+			channel.SetSetting(dto.ChannelSettings{ReasoningEffort: effort})
+			require.NoError(t, channel.ValidateSettings())
+		})
+	}
+
+	channel := &Channel{}
+	channel.SetSetting(dto.ChannelSettings{ReasoningEffort: "low"})
+	err := channel.ValidateSettings()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "reasoning_effort")
+}
+
 func TestAdvancedCustomChannelRequiresModelListRouteOnlyWhenUpdateChecksEnabled(t *testing.T) {
 	inferenceRoute := dto.AdvancedCustomRoute{
 		IncomingPath: "/v1/chat/completions",

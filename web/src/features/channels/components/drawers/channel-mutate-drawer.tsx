@@ -295,6 +295,7 @@ const SENSITIVE_FORM_FIELDS = [
   'azure_responses_version',
   'force_format',
   'thinking_to_content',
+  'reasoning_effort',
   'proxy',
   'http_protocol',
   'http2_connection_shards',
@@ -352,6 +353,7 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.system_prompt?.trim() ||
     values.force_format ||
     values.thinking_to_content ||
+    (values.reasoning_effort && values.reasoning_effort !== 'follow') ||
     values.pass_through_body_enabled ||
     values.system_prompt_override ||
     values.claude_code_compat ||
@@ -768,6 +770,7 @@ export function ChannelMutateDrawer({
   const currentHeaderOverride = form.watch('header_override')
   const currentForceFormat = form.watch('force_format')
   const currentThinkingToContent = form.watch('thinking_to_content')
+  const currentReasoningEffort = form.watch('reasoning_effort')
   const currentPassThroughBodyEnabled = form.watch('pass_through_body_enabled')
   const currentDisableTaskPollingSleep = form.watch(
     'disable_task_polling_sleep'
@@ -1087,6 +1090,7 @@ export function ChannelMutateDrawer({
   const extraSettingsConfigured = Boolean(
     currentForceFormat ||
     currentThinkingToContent ||
+    (currentReasoningEffort && currentReasoningEffort !== 'follow') ||
     currentPassThroughBodyEnabled ||
     currentDisableTaskPollingSleep ||
     currentProxy?.trim() ||
@@ -4297,6 +4301,89 @@ export function ChannelMutateDrawer({
                                         onCheckedChange={field.onChange}
                                       />
                                     </FormControl>
+                                  </FormItem>
+                                )}
+                              />
+
+                              <FormField
+                                control={form.control}
+                                name='reasoning_effort'
+                                render={({ field }) => (
+                                  <FormItem className='flex flex-col justify-between gap-2 px-4 py-3 sm:flex-row sm:items-center'>
+                                    <div className='space-y-0.5'>
+                                      <FormLabel>
+                                        {t('Force Reasoning Effort')}
+                                      </FormLabel>
+                                      <FormDescription>
+                                        {t(
+                                          'Override reasoning effort provided by the client request for this channel'
+                                        )}
+                                      </FormDescription>
+                                    </div>
+                                    <Select
+                                      items={[
+                                        {
+                                          value: 'follow',
+                                          label: t('Follow'),
+                                        },
+                                        {
+                                          value: 'medium',
+                                          label: t('Medium'),
+                                        },
+                                        {
+                                          value: 'high',
+                                          label: t('High'),
+                                        },
+                                        {
+                                          value: 'xhigh',
+                                          label: t('Xhigh'),
+                                        },
+                                        {
+                                          value: 'max',
+                                          label: t('Max'),
+                                        },
+                                      ]}
+                                      value={field.value || 'follow'}
+                                      onValueChange={(value) => {
+                                        if (
+                                          value === 'follow' ||
+                                          value === 'medium' ||
+                                          value === 'high' ||
+                                          value === 'xhigh' ||
+                                          value === 'max'
+                                        ) {
+                                          field.onChange(value)
+                                        }
+                                      }}
+                                    >
+                                      <FormControl>
+                                        <SelectTrigger className='w-full sm:w-48'>
+                                          <SelectValue />
+                                        </SelectTrigger>
+                                      </FormControl>
+                                      <SelectContent
+                                        alignItemWithTrigger={false}
+                                      >
+                                        <SelectGroup>
+                                          <SelectItem value='follow'>
+                                            {t('Follow')}
+                                          </SelectItem>
+                                          <SelectItem value='medium'>
+                                            {t('Medium')}
+                                          </SelectItem>
+                                          <SelectItem value='high'>
+                                            {t('High')}
+                                          </SelectItem>
+                                          <SelectItem value='xhigh'>
+                                            {t('Xhigh')}
+                                          </SelectItem>
+                                          <SelectItem value='max'>
+                                            {t('Max')}
+                                          </SelectItem>
+                                        </SelectGroup>
+                                      </SelectContent>
+                                    </Select>
+                                    <FormMessage />
                                   </FormItem>
                                 )}
                               />
