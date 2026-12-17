@@ -142,7 +142,7 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	other["admin_info"] = adminInfo
 	appendGroupRatioSource(other, relayInfo.PriceData.GroupRatioInfo, relayInfo.ChannelId, relayInfo.PriceData.BillingModelName)
 	appendRequestPath(ctx, relayInfo, other)
-	appendRequestConversionChain(relayInfo, other)
+	AppendRequestConversionChain(relayInfo, other)
 	appendFinalRequestFormat(relayInfo, other)
 	appendBillingInfo(relayInfo, other)
 	appendParamOverrideInfo(relayInfo, other)
@@ -266,7 +266,8 @@ func appendBillingInfo(relayInfo *relaycommon.RelayInfo, other map[string]interf
 	}
 }
 
-func appendRequestConversionChain(relayInfo *relaycommon.RelayInfo, other map[string]interface{}) {
+// AppendRequestConversionChain copies the attempt's format history into a log entry.
+func AppendRequestConversionChain(relayInfo *relaycommon.RelayInfo, other map[string]interface{}) {
 	if relayInfo == nil || other == nil {
 		return
 	}

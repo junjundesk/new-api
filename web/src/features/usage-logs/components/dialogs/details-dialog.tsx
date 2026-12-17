@@ -642,9 +642,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
       ? other.request_conversion.filter(Boolean)
       : []
   const conversionLabel =
-    conversionChain.length <= 1
+    conversionChain.length === 1
       ? t('Native format')
-      : conversionChain.join(' -> ')
+      : conversionChain.join(' -> ') || t('Unknown')
   const showConversion =
     props.isAdmin &&
     props.log.type !== 6 &&
@@ -848,7 +848,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
               <div className='min-w-0 space-y-1 pr-6'>
                 {other?.request_path && (
                   <DetailRow
-                    label={t('Path')}
+                    label={t('Incoming path')}
                     value={other.request_path}
                     mono
                   />

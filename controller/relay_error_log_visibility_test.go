@@ -2,18 +2,23 @@ package controller
 
 import (
 	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/relayconvert"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
@@ -75,6 +80,98 @@ func newChannelErrorTestContext(userId int, channelId int, channelName string, r
 	c.Set("channel_name", channelName)
 	c.Request = httptest.NewRequest("POST", requestPath, nil)
 	return c
+}
+
+func TestChannelErrorLogsRecordConversionForEachAttempt(t *testing.T) {
+	db := setupProcessChannelErrorDB(t)
+	user := model.User{Username: "conversion-test", Group: "default"}
+	require.NoError(t, db.Create(&user).Error)
+	service.InitHttpClient()
+	settings := model_setting.GetGlobalSettings()
+	previous := *settings
+	settings.PassThroughRequestEnabled = false
+	settings.ChatCompletionsToResponsesPolicy.Enabled = false
+	t.Cleanup(func() { *settings = previous })
+
+	const chatPath = "/v1/chat/completions"
+	calls := make(chan string, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls <- r.URL.Path
+		if r.URL.Path == chatPath {
+			var body map[string]any
+			if assert.NoError(t, common.DecodeJson(r.Body, &body)) {
+				assert.Equal(t, []any{
+					map[string]any{"role": "system", "content": "rules"},
+					map[string]any{"role": "user", "content": "hello"},
+				}, body["messages"])
+				assert.NotContains(t, body, "input")
+				assert.NotContains(t, body, "system")
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"error":{"code":"quota_exceeded","message":"Credits has no remaining quota"}}`)
+	}))
+	t.Cleanup(upstream.Close)
+
+	for _, tc := range []struct {
+		format                       types.RelayFormat
+		path, label, converter, body string
+	}{
+		{types.RelayFormatOpenAIResponses, "/v1/responses", "OpenAI Responses", relayconvert.ConverterOpenAIResponsesToOpenAIChat,
+			`{"model":"test-model","instructions":"rules","input":"hello","stream":true}`},
+		{types.RelayFormatClaude, "/v1/messages", "Claude Messages", relayconvert.ConverterClaudeMessagesToOpenAIChat,
+			`{"model":"test-model","system":"rules","messages":[{"role":"user","content":"hello"}],"max_tokens":16,"stream":true}`},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			ctx := newChannelErrorTestContext(user.Id, 1, "test", tc.path)
+			ctx.Request = httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			ctx.Request.Header.Set("Content-Type", "application/json")
+			ctx.Set(common.RequestIdKey, tc.label)
+			ctx.Set("original_model", "test-model")
+			t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+			req, err := helper.GetAndValidateRequest(ctx, tc.format)
+			require.NoError(t, err)
+			info, err := relaycommon.GenRelayInfo(ctx, tc.format, req, nil)
+			require.NoError(t, err)
+
+			for i, attempt := range []struct {
+				route dto.AdvancedCustomRoute
+				chain []any
+			}{
+				{dto.AdvancedCustomRoute{IncomingPath: tc.path, UpstreamPath: chatPath, Converter: tc.converter}, []any{tc.label, "OpenAI Compatible"}},
+				{dto.AdvancedCustomRoute{IncomingPath: tc.path, UpstreamPath: tc.path, Converter: relayconvert.ConverterNone}, []any{tc.label}},
+				{dto.AdvancedCustomRoute{IncomingPath: chatPath, UpstreamPath: chatPath, Converter: relayconvert.ConverterNone}, nil},
+			} {
+				ch := model.Channel{Id: i + 1, Type: constant.ChannelTypeAdvancedCustom, Name: "test", BaseURL: &upstream.URL, Key: "test-key"}
+				ch.SetOtherSettings(dto.ChannelOtherSettings{AdvancedCustom: &dto.AdvancedCustomConfig{Routes: []dto.AdvancedCustomRoute{attempt.route}}})
+				require.Nil(t, middleware.SetupContextForSelectedChannel(ctx, &ch, "test-model"))
+				result := dispatchRelayRequest(ctx, tc.format, info, &ch)
+				require.NotNil(t, result.err)
+				if attempt.chain == nil {
+					require.Empty(t, calls, "an unmatched route must fail before dispatch")
+					assert.Equal(t, types.ErrorCodeConvertRequestFailed, result.err.GetErrorCode())
+				} else {
+					require.Len(t, calls, 1)
+					assert.Equal(t, attempt.route.UpstreamPath, <-calls)
+					assert.Equal(t, http.StatusTooManyRequests, result.err.StatusCode)
+					assert.Equal(t, types.ErrorCode("quota_exceeded"), result.err.GetErrorCode())
+				}
+				processChannelError(ctx, info, *types.NewChannelError(ch.Id, ch.Type, ch.Name, false, "", false), result.err, false)
+
+				var row model.Log
+				require.NoError(t, db.Where("request_id = ? AND channel_id = ?", tc.label, ch.Id).First(&row).Error)
+				other, err := common.StrToMap(row.Other)
+				require.NoError(t, err)
+				assert.Equal(t, tc.path, other["request_path"])
+				if attempt.chain == nil {
+					assert.NotContains(t, other, "request_conversion")
+				} else {
+					assert.Equal(t, attempt.chain, other["request_conversion"])
+				}
+			}
+		})
+	}
 }
 
 func TestReasoningEffortVisibleInUserLogs(t *testing.T) {

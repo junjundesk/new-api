@@ -147,8 +147,6 @@ func runRelayAttempt(c *gin.Context, relayFormat types.RelayFormat, relayInfo *r
 	relayInfo.IsStream, relayInfo.RequestURLPath, relayInfo.OriginModelName = isStream, requestPath, modelName
 	relayInfo.LastError = result.err
 	relayInfo.RetryIndex++
-	relayInfo.RequestConversionChain = []types.RelayFormat{relayFormat}
-	relayInfo.FinalRequestRelayFormat = ""
 	if contentType != "" {
 		c.Request.Header.Set("Content-Type", contentType)
 	}
@@ -156,6 +154,9 @@ func runRelayAttempt(c *gin.Context, relayFormat types.RelayFormat, relayInfo *r
 }
 
 func dispatchRelayRequest(c *gin.Context, relayFormat types.RelayFormat, relayInfo *relaycommon.RelayInfo, channel *model.Channel) relayAttemptResult {
+	// Every attempt rebuilds the provider request from the client's original format.
+	relayInfo.RequestConversionChain = append(relayInfo.RequestConversionChain[:0], relayFormat)
+	relayInfo.FinalRequestRelayFormat = ""
 	bodyStorage, bodyErr := common.GetBodyStorage(c)
 	if bodyErr != nil {
 		// Ensure consistent 413 for oversized bodies even when error occurs later (e.g., retry path)
@@ -674,6 +675,11 @@ func processChannelError(c *gin.Context, info *relaycommon.RelayInfo, channelErr
 		if info != nil {
 			service.AppendFallbackInfo(other, adminInfo, info.Fallback)
 			service.AppendReasoningEffort(other, info)
+			// The ingress format alone is not evidence of a native upstream request
+			// when route matching or conversion failed before dispatch.
+			if len(info.RequestConversionChain) > 1 || (info.ChannelMeta != nil && info.UpstreamStatusCode != 0) {
+				service.AppendRequestConversionChain(info, other)
+			}
 		}
 		if mappedStatus, mappedMessage, matched := operation_setting.MatchErrorMapping(err.StatusCode, err.Error()); matched {
 			other["mapped_error"] = fmt.Sprintf("status_code=%d, %s", mappedStatus, mappedMessage)
