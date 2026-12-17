@@ -801,7 +801,7 @@ export function useCommonLogsColumns(isAdmin: boolean): ColumnDef<UsageLog>[] {
 
         const modelInfo = formatModelName(log, isAdmin)
         const other = parseLogOther(log.other)
-        const effort = formatReasoningEffort(other)
+        const effort = formatReasoningEffort(other, t)
 
         return (
           <div className='flex w-fit max-w-full min-w-0 flex-col gap-0.5'>

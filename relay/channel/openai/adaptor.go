@@ -378,7 +378,7 @@ func (a *Adaptor) ConvertOpenAIRequest(c *gin.Context, info *relaycommon.RelayIn
 			request.Model = originModel
 		}
 
-		info.ReasoningEffort = request.ReasoningEffort
+		info.SetReasoningEffort(request.ReasoningEffort)
 
 		// o系列模型developer适配（o1-mini除外）
 		if !strings.HasPrefix(info.UpstreamModelName, "o1-mini") && !strings.HasPrefix(info.UpstreamModelName, "o1-preview") {
@@ -651,9 +651,9 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 	}
 	if info != nil && request.Reasoning != nil {
 		if request.Reasoning.IsPersistent() {
-			info.ReasoningEffort = "persistent"
+			info.SetReasoningEffort("persistent")
 		} else if request.Reasoning.Effort != "" {
-			info.ReasoningEffort = request.Reasoning.Effort
+			info.SetReasoningEffort(request.Reasoning.Effort)
 		}
 	}
 	return request, nil

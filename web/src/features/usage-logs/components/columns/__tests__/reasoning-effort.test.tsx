@@ -33,14 +33,17 @@ afterEach(cleanup)
 async function renderModelCell(
   effort: unknown,
   type: number,
-  isAdmin: boolean
+  isAdmin: boolean,
+  modelName = 'gpt-6.3-astra',
+  requestPath?: string
 ) {
   const i18n = createInstance()
   await i18n.init({ lng: 'zh', resources: { zh } })
   const log = {
     type,
-    model_name: 'gpt-6.3-astra',
+    model_name: modelName,
     other: JSON.stringify({
+      request_path: requestPath,
       reasoning_effort: effort,
       admin_info: { is_model_mapped: true, upstream_model_name: 'private-id' },
     }),
@@ -78,6 +81,44 @@ test.each([undefined, '   ', { invalid: true }])(
   async (effort) => {
     await renderModelCell(effort, LOG_TYPE_ENUM.CONSUME, false)
     expect(screen.getByText('gpt-6.3-astra')).toBeVisible()
+    expect(screen.queryByTitle(/推理强度/)).not.toBeInTheDocument()
+  }
+)
+
+test.each([
+  ['deepseek-flash', '/v1/responses', 'disabled', 'disabled'],
+  ['deepseek-flash', '/v1/responses', undefined, '未知'],
+  ['claude-test', '/v1/messages', 'max', 'max'],
+  [
+    'gemini-test',
+    '/v1beta/models/gemini-test:streamGenerateContent',
+    undefined,
+    '未知',
+  ],
+  ['gemini-test', '/v1/models/gemini-test:generateContent', undefined, '未知'],
+] as const)(
+  'shows %s on %s with recorded effort %s as %s',
+  async (modelName, path, effort, expected) => {
+    await renderModelCell(effort, LOG_TYPE_ENUM.CONSUME, false, modelName, path)
+    expect(screen.getByText(modelName)).toBeVisible()
+    expect(screen.getByTitle(`推理强度: ${expected}`)).toBeVisible()
+  }
+)
+
+test.each([
+  '/v1/embeddings',
+  '/v1beta/models/gemini-test:embedContent',
+  '/v1/images/generations',
+])(
+  'does not add a reasoning placeholder for %s',
+  async (path) => {
+    await renderModelCell(
+      undefined,
+      LOG_TYPE_ENUM.CONSUME,
+      true,
+      'test-model',
+      path
+    )
     expect(screen.queryByTitle(/推理强度/)).not.toBeInTheDocument()
   }
 )

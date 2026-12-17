@@ -179,13 +179,37 @@ export function parseLogOther(other: string): LogOtherData | null {
   }
 }
 
-export function formatReasoningEffort(other: LogOtherData | null): {
+const conversationPaths = new Set([
+  '/pg/chat/completions',
+  '/v1/chat/completions',
+  '/v1/completions',
+  '/v1/messages',
+  '/v1/responses',
+])
+const geminiConversationPath =
+  /^\/v1(?:beta)?\/models\/[^/]+:(?:generateContent|streamGenerateContent)$/
+
+export function formatReasoningEffort(
+  other: LogOtherData | null,
+  t: (key: string) => string
+): {
   label: string
   variant: StatusBadgeProps['variant']
 } | null {
-  if (typeof other?.reasoning_effort !== 'string') return null
-  const label = other.reasoning_effort.trim()
-  if (!label) return null
+  const label =
+    typeof other?.reasoning_effort === 'string'
+      ? other.reasoning_effort.trim()
+      : ''
+  if (!label) {
+    const path = other?.request_path
+    if (
+      typeof path === 'string' &&
+      (conversationPaths.has(path) || geminiConversationPath.test(path))
+    ) {
+      return { label: t('Unknown'), variant: 'neutral' }
+    }
+    return null
+  }
   switch (label) {
     case 'persistent':
       return { label, variant: 'info' }

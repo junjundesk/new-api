@@ -69,6 +69,8 @@ type ChannelMeta struct {
 	UpstreamStatusCode     int
 	UpstreamStatusRejected bool // handler rejected that status before parsing any result
 
+	logReasoningEffort string // resolved or converted setting for this channel attempt
+
 	ApiType              int
 	ApiVersion           string
 	ApiKey               string
@@ -829,6 +831,9 @@ func (info *RelayInfo) SetReasoningEffort(effort string) {
 		return
 	}
 	info.ReasoningEffort = effort
+	if info.ChannelMeta != nil {
+		info.logReasoningEffort = strings.TrimSpace(effort)
+	}
 }
 
 func (info *RelayInfo) EnsureClaudeConvertInfo() *convmeta.ClaudeConvertInfo {

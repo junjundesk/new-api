@@ -20,4 +20,7 @@ func AppendRequestConversionFromRequest(info *RelayInfo, req any) {
 		return
 	}
 	info.AppendRequestConversion(format)
+	if info.ChannelMeta != nil && info.logReasoningEffort == "" {
+		info.logReasoningEffort = requestReasoningEffort(req)
+	}
 }

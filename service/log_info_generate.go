@@ -69,29 +69,12 @@ func appendRequestPath(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other
 	}
 }
 
-// AppendReasoningEffort prefers the resolved effort. Pass-through channels
-// skip conversion, so fall back to the parsed request for logging only.
+// AppendReasoningEffort leaves the field absent when no reasoning setting was recorded.
 func AppendReasoningEffort(other map[string]interface{}, info *relaycommon.RelayInfo) {
 	if info == nil || other == nil {
 		return
 	}
-	effort := info.ReasoningEffort
-	if effort == "" {
-		switch req := info.Request.(type) {
-		case *dto.OpenAIResponsesRequest:
-			if req.Reasoning.IsPersistent() || dto.HasPersistentReasoningSuffix(req.Model) {
-				effort = "persistent"
-			} else if req.Reasoning != nil {
-				effort = req.Reasoning.Effort
-			}
-		case *dto.GeneralOpenAIRequest:
-			effort = req.ReasoningEffort
-			if dto.HasPersistentReasoningSuffix(req.Model) {
-				effort = "persistent"
-			}
-		}
-	}
-	if effort != "" {
+	if effort := info.ReasoningEffortForLog(); effort != "" {
 		other["reasoning_effort"] = effort
 	}
 }

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import '@testing-library/jest-dom/vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, expect, test } from 'vitest'
@@ -55,10 +55,13 @@ test.each([
     </I18nextProvider>
   )
 
-  expect(screen.getByText(tc.expected)).toBeVisible()
+  const conversion = within(
+    screen.getByRole('group', { name: 'Request Conversion' })
+  )
+  expect(conversion.getByText(tc.expected)).toBeVisible()
   if (!tc.chain) {
-    expect(screen.queryByText('Native format')).not.toBeInTheDocument()
+    expect(conversion.queryByText('Native format')).not.toBeInTheDocument()
   }
-  expect(screen.getByText('Incoming path')).toBeVisible()
-  expect(screen.getByText('/v1/responses')).toBeVisible()
+  expect(conversion.getByText('Incoming path')).toBeVisible()
+  expect(conversion.getByText('/v1/responses')).toBeVisible()
 })

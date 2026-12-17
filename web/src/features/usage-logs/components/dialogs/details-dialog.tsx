@@ -653,7 +653,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const useChannel = other?.admin_info?.use_channel
   const channelChain =
     useChannel && useChannel.length > 0 ? useChannel.join(' → ') : undefined
-  const effort = formatReasoningEffort(other)
+  const effort = formatReasoningEffort(other, t)
 
   return (
     <Dialog
@@ -830,7 +830,11 @@ export function DetailsDialog(props: DetailsDialogProps) {
         {/* Request conversion (admin only, not for refund) */}
         {showConversion && (
           <DetailSection label={t('Request Conversion')}>
-            <div className='relative min-w-0'>
+            <div
+              role='group'
+              aria-label={t('Request Conversion')}
+              className='relative min-w-0'
+            >
               <Button
                 variant='ghost'
                 size='sm'

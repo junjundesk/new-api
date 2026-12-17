@@ -209,6 +209,50 @@ func TestReasoningEffortVisibleInUserLogs(t *testing.T) {
 			name: "no explicit reasoning", path: "/v1/responses", format: types.RelayFormatOpenAIResponses,
 			body: `{"model":"gpt-6.3-astra","input":"hi"}`,
 		},
+		{
+			name: "deepseek thinking disabled", path: "/v1/chat/completions", format: types.RelayFormatOpenAI,
+			body: `{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"thinking":{"type":"disabled"}}`, want: "disabled",
+		},
+		{
+			name: "compatible nested effort", path: "/v1/chat/completions", format: types.RelayFormatOpenAI,
+			body: `{"model":"deepseek-flash","messages":[{"role":"user","content":"hi"}],"reasoning":{"effort":"high","enabled":true}}`, want: "high",
+		},
+		{
+			name: "qwen thinking explicitly off", path: "/v1/responses", format: types.RelayFormatOpenAIResponses,
+			body: `{"model":"qwen-test","input":"hi","enable_thinking":false}`, want: "disabled",
+		},
+		{
+			name: "chat template enables thinking", path: "/v1/chat/completions", format: types.RelayFormatOpenAI,
+			body: `{"model":"qwen-test","messages":[{"role":"user","content":"hi"}],"chat_template_kwargs":{"enable_thinking":true}}`, want: "enabled",
+		},
+		{
+			name: "Ollama think level", path: "/v1/chat/completions", format: types.RelayFormatOpenAI,
+			body: `{"model":"ollama-test","messages":[{"role":"user","content":"hi"}],"think":"low"}`, want: "low",
+		},
+		{
+			name: "invalid toggle is not an explicit false", path: "/v1/chat/completions", format: types.RelayFormatOpenAI,
+			body: `{"model":"qwen-test","messages":[{"role":"user","content":"hi"}],"enable_thinking":"false"}`,
+		},
+		{
+			name: "native Claude adaptive with effort", path: "/v1/messages", format: types.RelayFormatClaude,
+			body: `{"model":"claude-test","messages":[{"role":"user","content":"hi"}],"max_tokens":64,"thinking":{"type":"adaptive"},"output_config":{"effort":"max"}}`, want: "max",
+		},
+		{
+			name: "native Claude adaptive without an effort level", path: "/v1/messages", format: types.RelayFormatClaude,
+			body: `{"model":"claude-test","messages":[{"role":"user","content":"hi"}],"max_tokens":64,"thinking":{"type":"adaptive"}}`, want: "adaptive",
+		},
+		{
+			name: "native Gemini thinking level", path: "/v1beta/models/gemini-test:generateContent", format: types.RelayFormatGemini,
+			body: `{"contents":[{"parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH"}}}`, want: "high",
+		},
+		{
+			name: "native Gemini zero budget", path: "/v1beta/models/gemini-test:generateContent", format: types.RelayFormatGemini,
+			body: `{"contents":[{"parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"thinking_budget":0}}}`, want: "disabled",
+		},
+		{
+			name: "returning thoughts alone does not specify effort", path: "/v1beta/models/gemini-test:generateContent", format: types.RelayFormatGemini,
+			body: `{"contents":[{"parts":[{"text":"hi"}]}],"generationConfig":{"thinkingConfig":{"includeThoughts":true}}}`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			userID := 940003 + i
@@ -216,7 +260,11 @@ func TestReasoningEffortVisibleInUserLogs(t *testing.T) {
 			ctx.Request = httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
 			ctx.Request.Header.Set("Content-Type", "application/json")
 			t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
-			common.SetContextKey(ctx, constant.ContextKeyOriginalModel, gjson.Get(tc.body, "model").String())
+			modelName := gjson.Get(tc.body, "model").String()
+			if tc.format == types.RelayFormatGemini {
+				modelName = "gemini-test"
+			}
+			common.SetContextKey(ctx, constant.ContextKeyOriginalModel, modelName)
 			common.SetContextKey(ctx, constant.ContextKeyChannelSetting, dto.ChannelSettings{PassThroughBodyEnabled: tc.resolved == ""})
 			req, err := helper.GetAndValidateRequest(ctx, tc.format)
 			require.NoError(t, err)
