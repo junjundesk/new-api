@@ -1457,6 +1457,8 @@ func buildAdvancedCustomModelPreviewChannel(req fetchModelsRequest) (*model.Chan
 	} else if req.ChannelID <= 0 {
 		return nil, fmt.Errorf("advanced_custom is required")
 	}
+	// A manual preview does not schedule checks or change the saved channel.
+	settings.UpstreamModelUpdateCheckEnabled = false
 	channel.SetOtherSettings(settings)
 
 	if req.HeaderOverride != nil {

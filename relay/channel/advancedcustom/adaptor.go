@@ -204,7 +204,7 @@ func (a *Adaptor) GetRequestURL(info *relaycommon.RelayInfo) (string, error) {
 }
 
 func (a *Adaptor) BuildModelListRequest(info *relaycommon.RelayInfo) (string, http.Header, error) {
-	if info == nil {
+	if info == nil || info.ChannelMeta == nil {
 		return "", nil, errors.New("missing relay info")
 	}
 	config := info.ChannelOtherSettings.AdvancedCustom
@@ -216,7 +216,19 @@ func (a *Adaptor) BuildModelListRequest(info *relaycommon.RelayInfo) (string, ht
 	}
 	route, ok := config.ModelListRoute()
 	if !ok {
-		return "", nil, errors.New("advanced custom channel does not configure a /v1/models route")
+		// Use only the channel base, never the address or credentials of an inference route.
+		baseURL := strings.TrimSpace(info.ChannelBaseUrl)
+		if baseURL == "" {
+			return "", nil, fmt.Errorf("configure a channel base URL or an explicit %s route to fetch models", dto.AdvancedCustomModelListPath)
+		}
+		base, err := url.Parse(baseURL)
+		if err != nil {
+			return "", nil, err
+		}
+		route.UpstreamPath = dto.AdvancedCustomModelListPath
+		if strings.HasSuffix(strings.TrimRight(base.Path, "/"), "/v1") {
+			route.UpstreamPath = "/models"
+		}
 	}
 	converter := strings.TrimSpace(route.Converter)
 	if converter == "" {

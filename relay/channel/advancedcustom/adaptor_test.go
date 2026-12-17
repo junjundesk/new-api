@@ -419,19 +419,30 @@ func TestAdaptorBuildModelListRequestDoesNotReuseRelayRoute(t *testing.T) {
 	assert.Equal(t, "Bearer sk-test", header.Get("Authorization"))
 }
 
-func TestAdaptorBuildModelListRequestRequiresConfiguredRoute(t *testing.T) {
-	info := advancedCustomRelayInfo(&dto.AdvancedCustomConfig{
-		Routes: []dto.AdvancedCustomRoute{
-			{
-				IncomingPath: "/v1/chat/completions",
-				UpstreamPath: "/v1/chat/completions",
-			},
-		},
-	})
-
+func TestImplicitModelListUsesChannelBaseAndNotInferenceRouteCredentials(t *testing.T) {
+	config := &dto.AdvancedCustomConfig{Routes: []dto.AdvancedCustomRoute{{
+		IncomingPath: "/v1/chat/completions",
+		UpstreamPath: "https://chat-only.example/inference",
+		Auth:         &dto.AdvancedCustomRouteAuth{Type: dto.AdvancedCustomAuthTypeHeader, Name: "X-Inference-Key", Value: "chat-only"},
+	}}}
+	for _, tc := range []struct{ base, want string }{
+		{"https://models.example", "https://models.example/v1/models"},
+		{"https://models.example/gateway/", "https://models.example/gateway/v1/models"},
+		{"https://models.example/gateway/v1/", "https://models.example/gateway/v1/models"},
+	} {
+		info := advancedCustomRelayInfo(config)
+		info.ChannelBaseUrl = tc.base
+		requestURL, headers, err := (&Adaptor{}).BuildModelListRequest(info)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, requestURL)
+		assert.Equal(t, "Bearer sk-test", headers.Get("Authorization"))
+		assert.Empty(t, headers.Get("X-Inference-Key"))
+	}
+	info := advancedCustomRelayInfo(config)
+	info.ChannelBaseUrl = ""
 	_, _, err := (&Adaptor{}).BuildModelListRequest(info)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "does not configure a /v1/models route")
+	require.ErrorContains(t, err, "base URL")
+	assert.Contains(t, err.Error(), "/v1/models")
 }
 
 func TestAdaptorConvertsResponsesRequestToOpenAIChatUpstream(t *testing.T) {

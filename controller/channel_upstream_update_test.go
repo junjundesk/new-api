@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -232,6 +233,65 @@ func TestFetchModelsAdvancedCustomCreatePreview(t *testing.T) {
 	require.Equal(t, "Bearer create-preview-key", <-receivedAuthorization)
 }
 
+func TestManualAdvancedCustomModelFetchWithOnlyChatRoute(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "/gateway/v1/models", r.URL.Path)
+		assert.Equal(t, "Bearer model-list-key", r.Header.Get("Authorization"))
+		assert.Equal(t, "team-one", r.Header.Get("X-Team"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"id":" upstream-only "},{"id":"upstream-only"}]}`))
+	}))
+	t.Cleanup(server.Close)
+	baseURL := server.URL + "/gateway"
+	override := `{"X-Team":"team-one"}`
+	config := dto.AdvancedCustomConfig{Routes: []dto.AdvancedCustomRoute{{
+		IncomingPath: "/v1/chat/completions", UpstreamPath: "/v1/chat/completions", Converter: "none",
+	}}}
+	channel := &model.Channel{
+		Type: constant.ChannelTypeAdvancedCustom, Name: "chat only", Models: "local-only",
+		BaseURL: &baseURL, Key: "model-list-key", HeaderOverride: &override,
+	}
+	channel.SetOtherSettings(dto.ChannelOtherSettings{AdvancedCustom: &config})
+	require.NoError(t, db.Create(channel).Error)
+
+	t.Run("create preview", func(t *testing.T) {
+		raw, err := common.Marshal(config)
+		require.NoError(t, err)
+		body, err := common.Marshal(fetchModelsRequest{
+			Type: channel.Type, BaseURL: &baseURL, Key: channel.Key,
+			AdvancedCustom: common.GetPointer(string(raw)), HeaderOverride: &override,
+		})
+		require.NoError(t, err)
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/channel/fetch_models", bytes.NewReader(body))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		FetchModels(ctx)
+		assert.JSONEq(t, `{"success":true,"message":"","data":["upstream-only"]}`, recorder.Body.String())
+	})
+	t.Run("saved channel", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		id := strconv.Itoa(channel.Id)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/channel/fetch_models/"+id, nil)
+		ctx.Params = gin.Params{{Key: "id", Value: id}}
+		FetchUpstreamModels(ctx)
+		assert.JSONEq(t, `{"success":true,"message":"","data":["upstream-only"]}`, recorder.Body.String())
+		reloaded, err := model.GetChannelById(channel.Id, true)
+		require.NoError(t, err)
+		assert.Equal(t, "local-only", reloaded.Models)
+		assert.Equal(t, channel.OtherSettings, reloaded.OtherSettings)
+	})
+	t.Run("update detection does not stage changes from an implicit catalog", func(t *testing.T) {
+		added, removed, err := collectPendingUpstreamModelChanges(channel, channel.GetOtherSettings())
+		require.ErrorContains(t, err, dto.AdvancedCustomModelListPath)
+		assert.Empty(t, added)
+		assert.Empty(t, removed)
+	})
+}
+
 func TestFetchModelsAdvancedCustomEditPreviewUsesSavedKeyAndExplicitClears(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
 	receivedHeaders := make(chan http.Header, 1)
@@ -254,6 +314,9 @@ func TestFetchModelsAdvancedCustomEditPreviewUsesSavedKeyAndExplicitClears(t *te
 	savedHeaderOverride := `{"X-Saved":"must-not-be-sent"}`
 	savedChannel.HeaderOverride = &savedHeaderOverride
 	savedChannel.SetSetting(dto.ChannelSettings{Proxy: "http://127.0.0.1:1"})
+	savedSettings := savedChannel.GetOtherSettings()
+	savedSettings.UpstreamModelUpdateCheckEnabled = true
+	savedChannel.SetOtherSettings(savedSettings)
 	require.NoError(t, db.Create(savedChannel).Error)
 
 	preserved, err := buildAdvancedCustomModelPreviewChannel(fetchModelsRequest{ChannelID: savedChannel.Id})
@@ -318,6 +381,20 @@ func TestFetchModelsAdvancedCustomEditPreviewUsesSavedKeyAndExplicitClears(t *te
 	headers := <-receivedHeaders
 	require.Equal(t, "Bearer enabled-saved-key", headers.Get("Authorization"))
 	require.Empty(t, headers.Get("X-Saved"))
+
+	// Removing the discovery route in the draft should not apply the saved polling policy to the preview.
+	req.AdvancedCustom = common.GetPointer(`{"advanced_routes":[{"incoming_path":"/v1/chat/completions","upstream_path":"/v1/chat/completions"}]}`)
+	body, err = common.Marshal(req)
+	require.NoError(t, err)
+	recorder = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/channel/fetch_models", bytes.NewReader(body))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	FetchModels(ctx)
+	assert.JSONEq(t, `{"success":true,"message":"","data":["edited-preview-model"]}`, recorder.Body.String())
+	reloaded, err := model.GetChannelById(savedChannel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, savedChannel.OtherSettings, reloaded.OtherSettings)
 }
 
 func TestFetchModelsAppliesHeaderOverrideForPlainChannelCreatePreview(t *testing.T) {

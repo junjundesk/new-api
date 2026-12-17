@@ -228,6 +228,12 @@ func collectPendingUpstreamModelChangesFromModels(
 }
 
 func collectPendingUpstreamModelChanges(channel *model.Channel, settings dto.ChannelOtherSettings) (pendingAddModels []string, pendingRemoveModels []string, err error) {
+	// Staging additions/removals still requires an explicitly configured model catalog.
+	if channel.Type == constant.ChannelTypeAdvancedCustom {
+		if _, ok := settings.AdvancedCustom.ModelListRoute(); !ok {
+			return nil, nil, fmt.Errorf("advanced custom model update checks require an explicit %s route", dto.AdvancedCustomModelListPath)
+		}
+	}
 	upstreamModels, err := fetchChannelUpstreamModelIDs(channel)
 	if err != nil {
 		return nil, nil, err
