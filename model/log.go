@@ -77,7 +77,7 @@ type Log struct {
 	// ChannelGroups are the channel's current groups, resolved on admin reads
 	// only; never stored with the log.
 	ChannelGroups     []string `json:"channel_groups,omitempty" gorm:"-"`
-	ExternalKeyID     int      `json:"external_key_id,omitempty" gorm:"not null;default:0;index"`
+	ExternalKeyID     int      `json:"external_key_id,omitempty" gorm:"not null;default:0"`
 	TokenId           int      `json:"token_id" gorm:"default:0;index"`
 	Group             string   `json:"group" gorm:"index"`
 	Ip                string   `json:"ip" gorm:"index;default:''"`
@@ -631,7 +631,8 @@ func applyLogSourceFilter(tx *gorm.DB, logGroup string, externalKeyID int) *gorm
 		return tx.Where("logs.external_key_id = 0")
 	}
 	if externalKeyID > 0 {
-		return tx.Where("logs.external_key_id = ?", externalKeyID)
+		// Include > 0 so SQLite/PostgreSQL prove the bound lookup matches the partial index.
+		return tx.Where("logs.external_key_id > 0 AND logs.external_key_id = ?", externalKeyID)
 	}
 	return tx.Where("logs.external_key_id > 0")
 }

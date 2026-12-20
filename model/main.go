@@ -415,6 +415,11 @@ func migrateDB() error {
 		if err := DB.AutoMigrate(logModels...); err != nil {
 			return err
 		}
+		if !logDatabaseConfigured() {
+			if err := migrateLogExternalKeyIndex(DB, common.MainDatabaseType()); err != nil {
+				return err
+			}
+		}
 	}
 	if err := migrateRedemptionCategoryBonusRates(); err != nil {
 		return err
@@ -519,6 +524,11 @@ func migrateDBFast() error {
 			return err
 		}
 	}
+	if !logDatabaseConfigured() {
+		if err := migrateLogExternalKeyIndex(DB, common.MainDatabaseType()); err != nil {
+			return err
+		}
+	}
 	if err := migrateRedemptionCategoryBonusRates(); err != nil {
 		return err
 	}
@@ -548,7 +558,55 @@ func migrateLOGDB() error {
 	if err := LOG_DB.AutoMigrate(&Log{}); err != nil {
 		return err
 	}
+	if err := migrateLogExternalKeyIndex(LOG_DB, common.LogDatabaseType()); err != nil {
+		return err
+	}
 	return reserveLogIdsAboveLegacy()
+}
+
+const (
+	legacyLogExternalKeyIndexName    = "idx_logs_external_key_id"
+	partialLogExternalKeyIndexName   = "idx_logs_external_key_id_pos"
+	compositeLogExternalKeyIndexName = "idx_logs_external_key_created_id"
+)
+
+// migrateLogExternalKeyIndex replaces the legacy full single-column index on
+// logs.external_key_id (almost all rows are 0, which misleads planners without
+// statistics) with a partial index on SQLite/PostgreSQL and a composite index
+// on MySQL.
+func migrateLogExternalKeyIndex(db *gorm.DB, dbType common.DatabaseType) error {
+	if db == nil || dbType == common.DatabaseTypeClickHouse {
+		return nil
+	}
+	migrator := db.Migrator()
+	if !migrator.HasTable(&Log{}) {
+		return nil
+	}
+	if migrator.HasIndex(&Log{}, legacyLogExternalKeyIndexName) {
+		if err := migrator.DropIndex(&Log{}, legacyLogExternalKeyIndexName); err != nil {
+			return err
+		}
+	}
+	switch dbType {
+	case common.DatabaseTypeSQLite, common.DatabaseTypePostgreSQL:
+		if migrator.HasIndex(&Log{}, partialLogExternalKeyIndexName) {
+			return nil
+		}
+		return db.Exec(
+			"CREATE INDEX IF NOT EXISTS " + partialLogExternalKeyIndexName +
+				" ON logs (created_at, id, external_key_id) WHERE external_key_id > 0",
+		).Error
+	case common.DatabaseTypeMySQL:
+		if migrator.HasIndex(&Log{}, compositeLogExternalKeyIndexName) {
+			return nil
+		}
+		return db.Exec(
+			"CREATE INDEX " + compositeLogExternalKeyIndexName +
+				" ON logs (external_key_id, created_at, id)",
+		).Error
+	default:
+		return nil
+	}
 }
 
 func migrateClickHouseLogDB() error {
