@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Combobox as BaseCombobox } from '@base-ui/react/combobox'
 import { Add01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import * as React from 'react'
@@ -105,7 +106,7 @@ function splitDraft(value: string): { completed: string[]; draft: string } {
  * MultiSelect — tags/chips style multi-select built on Base UI Combobox.
  *
  * Behaviour:
- * - Search filters built-in options (Base UI handles fuzzy filtering).
+ * - Search matches both option values and their display labels.
  * - When `allowCreate` is true, custom values can be added inline:
  *   - Type and press Enter / "," to add a single value.
  *   - Paste a comma- (or newline-) separated list to add many at once.
@@ -144,6 +145,20 @@ export function MultiSelect(props: MultiSelectProps) {
     }
     return map
   }, [props.options])
+  const { contains } = BaseCombobox.useFilter({
+    multiple: true,
+    ignorePunctuation: false,
+  })
+  const filterOption = React.useCallback(
+    (value: string, query: string) => {
+      const label = labelMap.get(value)
+      return (
+        contains(value, query) ||
+        (label != null && label !== value && contains(label, query))
+      )
+    },
+    [contains, labelMap]
+  )
 
   const trimmedInput = inputValue.trim()
   const inputMatchesExisting =
@@ -256,6 +271,7 @@ export function MultiSelect(props: MultiSelectProps) {
       multiple
       items={items}
       value={props.selected}
+      filter={filterOption}
       onValueChange={handleValueChange}
       inputValue={inputValue}
       onInputValueChange={handleInputValueChange}

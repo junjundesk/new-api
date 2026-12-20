@@ -144,7 +144,9 @@ describe('ChannelChainEditor', () => {
     const { ref, onSaved } = renderEditor({})
 
     await user.type(screen.getByLabelText('Chain name'), 'Primary')
-    await selectMultiSelectOption('Add a group to the chain', 'vip (2x)')
+    await user.type(screen.getByLabelText('Add a group to the chain'), '2x')
+    expect(screen.queryByRole('option', { name: 'default (1x)' })).toBeNull()
+    await user.click(await screen.findByRole('option', { name: 'vip (2x)' }))
     await act(async () => ref.current?.submit())
 
     await waitFor(() => {

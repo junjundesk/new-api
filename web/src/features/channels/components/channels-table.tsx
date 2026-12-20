@@ -44,6 +44,7 @@ import {
 } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
+import { groupCommandFilter } from '@/lib/group-search'
 import { getLobeIcon } from '@/lib/lobe-icon'
 
 import { getChannels, searchChannels, getGroups } from '../api'
@@ -55,6 +56,7 @@ import {
 import {
   channelsQueryKeys,
   aggregateChannelsByTag,
+  buildGroupOptions,
   getChannelTableRowId,
   isTagAggregateRow,
   getChannelTypeIcon,
@@ -222,12 +224,8 @@ export function ChannelsTable() {
   const groupRatios = useMemo(() => groupsData?.ratios ?? {}, [groupsData])
 
   const groupOptions = useMemo(
-    () =>
-      (groupsData?.data || []).map((g) => ({
-        label: g,
-        value: g,
-      })),
-    [groupsData]
+    () => buildGroupOptions(groupsData?.data || [], groupRatios),
+    [groupsData, groupRatios]
   )
 
   // Fetch channels data
@@ -477,6 +475,7 @@ export function ChannelsTable() {
             columnId: 'group',
             title: t('Group'),
             options: groupFilterOptions,
+            filter: groupCommandFilter,
             singleSelect: true,
           },
         ],

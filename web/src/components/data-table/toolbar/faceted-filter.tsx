@@ -43,6 +43,7 @@ import { cn } from '@/lib/utils'
 type DataTableFacetedFilterProps<TData, TValue> = {
   column?: Column<TData, TValue>
   title?: string
+  filter?: (label: string, search: string) => number
   options: {
     label: string
     value: string
@@ -57,6 +58,7 @@ type DataTableFacetedFilterProps<TData, TValue> = {
 function DataTableFacetedFilterInner<TData, TValue>({
   column,
   title,
+  filter,
   options,
   singleSelect = false,
 }: DataTableFacetedFilterProps<TData, TValue>) {
@@ -121,7 +123,7 @@ function DataTableFacetedFilterInner<TData, TValue>({
         )}
       </PopoverTrigger>
       <PopoverContent className='max-w-[360px] min-w-[200px] p-0' align='start'>
-        <Command>
+        <Command filter={filter}>
           <CommandInput placeholder={title} />
           <CommandList>
             <CommandEmpty>{t('No results found.')}</CommandEmpty>
@@ -158,6 +160,7 @@ function DataTableFacetedFilterInner<TData, TValue>({
                 return (
                   <CommandItem
                     key={option.value}
+                    value={filter ? t(option.label) : undefined}
                     onSelect={() => handleOptionSelect(option.value)}
                   >
                     <div

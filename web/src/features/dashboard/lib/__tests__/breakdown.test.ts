@@ -177,6 +177,21 @@ describe('buildBreakdownFilterOptions', () => {
       { value: BREAKDOWN_EMPTY_FILTER_VALUE, label: '—', quota: 100 },
     ])
   })
+
+  test('shows known group ratios while keeping bare group filter values', () => {
+    const options = buildBreakdownFilterOptions(
+      [
+        row({ use_group: 'default', quota: 200 }),
+        row({ use_group: 'vip', quota: 100 }),
+      ],
+      { default: 1, vip: 0.3 }
+    )
+
+    expect(options.groups).toEqual([
+      { value: 'default', label: 'default · 1x', quota: 200 },
+      { value: 'vip', label: 'vip · 0.3x', quota: 100 },
+    ])
+  })
 })
 
 describe('filterBreakdownRows', () => {
@@ -235,6 +250,14 @@ describe('filterBreakdownRows', () => {
     expect(
       filterBreakdownRows(rows, filters({ query: 'nobody' }))
     ).toHaveLength(0)
+  })
+
+  test('a ratio query matches the same groups as the group selector without matching 0.03x', () => {
+    const result = filterBreakdownRows(rows, filters({ query: '0.3x' }), {
+      default: 0.03,
+      vip: 0.3,
+    })
+    expect(result).toEqual([rows[0]])
   })
 })
 

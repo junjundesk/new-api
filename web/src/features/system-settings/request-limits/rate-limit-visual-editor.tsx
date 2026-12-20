@@ -24,6 +24,8 @@ import { StaticDataTable } from '@/components/data-table/static/static-data-tabl
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useGroupCatalog } from '@/hooks/use-group-catalog'
+import { formatGroupOptionLabel } from '@/lib/format'
 
 import { safeJsonParseWithValidation } from '../utils/json-parser'
 import { isObjectRecord } from '../utils/json-validators'
@@ -44,6 +46,7 @@ export function RateLimitVisualEditor({
   const [searchText, setSearchText] = useState('')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editData, setEditData] = useState<RateLimitEntry | null>(null)
+  const { ratios: groupRatios } = useGroupCatalog('all')
 
   const rateLimits = useMemo(() => {
     if (!value || value.trim() === '') return []
@@ -75,12 +78,14 @@ export function RateLimitVisualEditor({
   }, [value])
 
   const filteredRateLimits = useMemo(() => {
-    if (!searchText) return rateLimits
-    const lowerSearch = searchText.toLowerCase()
+    const lowerSearch = searchText.trim().toLowerCase()
+    if (!lowerSearch) return rateLimits
     return rateLimits.filter((limit) =>
-      limit.groupName.toLowerCase().includes(lowerSearch)
+      formatGroupOptionLabel(limit.groupName, groupRatios?.[limit.groupName])
+        .toLowerCase()
+        .includes(lowerSearch)
     )
-  }, [rateLimits, searchText])
+  }, [groupRatios, rateLimits, searchText])
 
   const handleSave = (data: RateLimitEntryData) => {
     const parsed = safeJsonParseWithValidation<Record<string, unknown>>(value, {
@@ -126,7 +131,7 @@ export function RateLimitVisualEditor({
         <div className='relative flex-1'>
           <Search className='text-muted-foreground absolute top-2.5 left-2.5 h-4 w-4' />
           <Input
-            placeholder={t('Search group names...')}
+            placeholder={t('Search groups...')}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             className='pl-9'
@@ -153,7 +158,11 @@ export function RateLimitVisualEditor({
             id: 'group',
             header: t('Group Name'),
             cellClassName: 'font-medium',
-            cell: (limit) => limit.groupName,
+            cell: (limit) =>
+              formatGroupOptionLabel(
+                limit.groupName,
+                groupRatios?.[limit.groupName]
+              ),
           },
           {
             id: 'max-requests',

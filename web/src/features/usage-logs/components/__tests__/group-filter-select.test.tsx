@@ -17,119 +17,64 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
-import assert from 'node:assert/strict'
+import '@testing-library/jest-dom/vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
-import { Window } from 'happy-dom'
-import type { ReactNode } from 'react'
-import { afterAll, describe, test } from 'vitest'
-
-const domWindow = new Window()
-const domGlobals = [
-  'window',
-  'document',
-  'navigator',
-  'HTMLElement',
-  'HTMLButtonElement',
-  'SVGElement',
-  'Node',
-  'Element',
-  'Event',
-  'CustomEvent',
-  'MutationObserver',
-  'ResizeObserver',
-  'requestAnimationFrame',
-  'cancelAnimationFrame',
-  'getComputedStyle',
-] as const
-
-for (const key of domGlobals) {
-  Object.defineProperty(globalThis, key, {
-    configurable: true,
-    value: domWindow[key],
-  })
-}
-
-const { act } = await import('react')
-const { createRoot } = await import('react-dom/client')
-const { createInstance } = await import('i18next')
-const { I18nextProvider, initReactI18next } = await import('react-i18next')
-const { GroupFilterSelect } = await import('../group-filter-select')
+import { GroupFilterSelect } from '../group-filter-select'
 
 const i18n = createInstance()
-await i18n.use(initReactI18next).init({
-  lng: 'en',
-  resources: {
-    en: {
-      translation: {
-        'All Groups': 'All Groups',
-      },
-    },
-  },
-})
+await i18n.init({ lng: 'en', resources: { en: { translation: {} } } })
+afterEach(cleanup)
 
-const reactTestGlobals = globalThis as typeof globalThis & {
-  IS_REACT_ACT_ENVIRONMENT?: boolean
-}
-reactTestGlobals.IS_REACT_ACT_ENVIRONMENT = true
-
-type HarnessProps = {
-  value?: string
-  groups?: readonly string[] | Record<string, unknown>
-}
-
-function Harness(props: HarnessProps): ReactNode {
-  return (
+function renderFilter(value?: string) {
+  const onChange = vi.fn()
+  render(
     <I18nextProvider i18n={i18n}>
       <GroupFilterSelect
-        value={props.value}
-        groups={props.groups}
-        onChange={() => {}}
+        value={value}
+        groups={['default', 'VIP', 'k12']}
+        ratios={{ default: 1, VIP: 0.3, k12: 0.03 }}
+        onChange={onChange}
       />
     </I18nextProvider>
   )
-}
-
-async function renderTriggerText(props: HarnessProps): Promise<string> {
-  const container = document.createElement('div')
-  document.body.append(container)
-  const root = createRoot(container)
-
-  await act(async () => root.render(<Harness {...props} />))
-
-  const text = container.querySelector('button')?.textContent ?? ''
-  await act(async () => root.unmount())
-  container.remove()
-  return text
+  return onChange
 }
 
 describe('log group filter select', () => {
-  afterAll(() => {
-    domWindow.close()
+  test.each([
+    [undefined, 'All Groups'],
+    ['VIP', 'VIP · 0.3x'],
+    ['legacy-group', 'legacy-group'],
+  ])('when group is %s the trigger shows %s', (value, label) => {
+    renderFilter(value)
+    expect(screen.getByRole('combobox')).toHaveTextContent(label)
   })
 
-  test('shows the all-groups label when no group filter is applied', async () => {
-    const text = await renderTriggerText({
-      groups: ['default', 'VIP', 'k12'],
-    })
-
-    assert.equal(text, 'All Groups')
+  test('searching by ratio and pressing Enter applies only the matching group name', async () => {
+    const user = userEvent.setup()
+    const onChange = renderFilter('default')
+    const trigger = screen.getByRole('combobox')
+    await user.click(trigger)
+    const search = await screen.findByPlaceholderText('Search groups...')
+    await user.type(search, '0.3')
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    expect(screen.getByRole('option', { name: 'VIP · 0.3x' })).toBeVisible()
+    expect(onChange).not.toHaveBeenCalled()
+    await user.keyboard('{Enter}')
+    expect(onChange).toHaveBeenCalledWith('VIP')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
   })
 
-  test('shows the selected group name in the trigger', async () => {
-    const text = await renderTriggerText({
-      value: 'VIP',
-      groups: ['default', 'VIP', 'k12'],
-    })
-
-    assert.equal(text, 'VIP')
-  })
-
-  test('keeps a deep-linked group visible even when it is not in the usable list', async () => {
-    const text = await renderTriggerText({
-      value: 'legacy-group',
-      groups: ['default'],
-    })
-
-    assert.equal(text, 'legacy-group')
+  test('choosing all groups clears a deep-linked group', async () => {
+    const user = userEvent.setup()
+    const onChange = renderFilter('legacy-group')
+    await user.click(screen.getByRole('combobox'))
+    await user.click(await screen.findByRole('option', { name: 'All Groups' }))
+    expect(onChange).toHaveBeenCalledWith(undefined)
   })
 })

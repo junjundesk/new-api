@@ -90,6 +90,19 @@ export function formatRatioMultiplier(ratio: number): string {
   return Number.isInteger(rounded) ? rounded.toFixed(1) : String(rounded)
 }
 
+/** Keep the configured precision: a small positive ratio must not read as 0x. */
+export function formatGroupOptionLabel(
+  name: string,
+  ratio: number | string | null | undefined
+): string {
+  if (typeof ratio === 'string') {
+    const normalized = ratio.trim()
+    return normalized ? `${name} · ${normalized}` : name
+  }
+  if (ratio == null || !Number.isFinite(ratio)) return name
+  return `${name} · ${ratio}x`
+}
+
 /**
  * Format a "model -> ratio" override map as a readable list, e.g.
  * `gpt-5: 免费, o3: 1.0x倍率` (en: `gpt-5: Free of charge, o3: 1.0x ratio`).

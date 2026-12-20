@@ -18,13 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { Dialog } from '@/components/dialog'
-import { GroupBadge } from '@/components/group-badge'
 import { JsonCodeEditor } from '@/components/json-code-editor'
+import { MultiSelect } from '@/components/multi-select'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -46,7 +46,11 @@ import {
   getAllModels,
   getGroups,
 } from '../../api'
-import { channelsQueryKeys, validateModelMappingJson } from '../../lib'
+import {
+  buildGroupOptions,
+  channelsQueryKeys,
+  validateModelMappingJson,
+} from '../../lib'
 import type { TagOperationParams } from '../../types'
 import { useChannels } from '../channels-provider'
 
@@ -91,7 +95,10 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
 
   const availableModels =
     allModelsData?.data?.map((m) => m.id).filter(Boolean) || []
-  const availableGroups = groupsData?.data || []
+  const groupOptions = useMemo(
+    () => buildGroupOptions(groupsData?.data ?? [], groupsData?.ratios),
+    [groupsData]
+  )
 
   // Initialize form when tag changes
   useEffect(() => {
@@ -133,12 +140,6 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
 
   const handleRemoveModel = (model: string) => {
     setSelectedModels(selectedModels.filter((m) => m !== model))
-  }
-
-  const handleToggleGroup = (group: string) => {
-    setSelectedGroups((prev) =>
-      prev.includes(group) ? prev.filter((g) => g !== group) : [...prev, group]
-    )
   }
 
   const validateForm = () => {
@@ -414,24 +415,20 @@ export function EditTagDialog({ open, onOpenChange }: EditTagDialogProps) {
 
           {/* Groups */}
           <div className='space-y-2'>
-            <Label>
+            <Label htmlFor='edit-tag-groups'>
               {t('Groups')}
               <span className='text-muted-foreground ml-2 text-xs'>
                 {t("(Override all channels' groups)")}
               </span>
             </Label>
-            <div className='flex min-h-[60px] flex-wrap gap-2 rounded-md border p-3'>
-              {availableGroups.map((group) => (
-                <GroupBadge
-                  key={group}
-                  group={group}
-                  className={`cursor-pointer rounded-sm transition-opacity hover:opacity-70 ${
-                    selectedGroups.includes(group) ? 'bg-muted/70 px-1' : ''
-                  }`}
-                  onClick={() => handleToggleGroup(group)}
-                />
-              ))}
-            </div>
+            <MultiSelect
+              id='edit-tag-groups'
+              ariaLabel={t('Groups')}
+              options={groupOptions}
+              selected={selectedGroups}
+              onChange={setSelectedGroups}
+              placeholder={t('Select groups (leave empty to keep current)')}
+            />
           </div>
         </div>
       </ScrollArea>

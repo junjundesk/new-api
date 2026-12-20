@@ -150,6 +150,7 @@ import {
   CHANNEL_FORM_DEFAULT_VALUES,
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   DEFAULT_ADVANCED_CUSTOM_CONFIG_JSON,
+  buildGroupOptions,
   canKeepFallbackCredential,
   createChannelFormSchema,
   channelsQueryKeys,
@@ -967,11 +968,10 @@ export function ChannelMutateDrawer({
   // Transform groups to multi-select options
   const groupOptions = useMemo(() => {
     if (!groupsData?.data) return []
-    const allGroups = new Set([...groupsData.data, ...(currentGroups || [])])
-    return [...allGroups].map((group) => ({
-      value: group,
-      label: group,
-    }))
+    return buildGroupOptions(
+      [...groupsData.data, ...(currentGroups || [])],
+      groupsData.ratios
+    )
   }, [groupsData, currentGroups])
 
   // Parse current models as array

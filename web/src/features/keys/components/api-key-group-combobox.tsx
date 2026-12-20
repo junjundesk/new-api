@@ -36,6 +36,7 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { useMediaQuery } from '@/hooks'
+import { filterGroups } from '@/lib/group-search'
 import { cn } from '@/lib/utils'
 
 import { GROUP_COMBOBOX_POPUP_WIDTH_CLASSES } from './api-key-group-combobox-classes'
@@ -122,20 +123,10 @@ export function ApiKeyGroupCombobox({
   const selectedOption = options.find((option) => option.value === value)
   const isAutoSelected = selectedOption?.value === 'auto'
 
-  const filteredOptions = useMemo(() => {
-    const search = searchValue.trim().toLowerCase()
-    if (!search) return options
-
-    return options.filter((option) => {
-      const ratioText = String(option.ratio ?? '').toLowerCase()
-      return (
-        option.value.toLowerCase().includes(search) ||
-        option.label.toLowerCase().includes(search) ||
-        option.desc?.toLowerCase().includes(search) ||
-        ratioText.includes(search)
-      )
-    })
-  }, [options, searchValue])
+  const filteredOptions = useMemo(
+    () => filterGroups(options, searchValue),
+    [options, searchValue]
+  )
 
   const handleSelect = (selectedValue: string) => {
     onValueChange(selectedValue)

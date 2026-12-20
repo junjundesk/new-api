@@ -55,7 +55,9 @@ import type {
   BreakdownTimePreset,
   UserQuotaBreakdownRow,
 } from '@/features/dashboard/types'
+import { useGroupCatalog } from '@/hooks/use-group-catalog'
 import { formatCompactNumber, formatNumber, formatQuota } from '@/lib/format'
+import { groupCommandFilter } from '@/lib/group-search'
 import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -91,6 +93,7 @@ export function UserConsumptionBreakdown(props: UserConsumptionBreakdownProps) {
   const role = useAuthStore((state) => state.auth.user?.role)
   const isAdmin = Boolean(role && role >= ROLE.ADMIN)
   const { filters, onFiltersChange } = props
+  const { ratios: groupRatios } = useGroupCatalog(isAdmin ? 'all' : 'self')
 
   // The panel owns its range instead of reusing the chart filters, so that
   // "all time" can never drag the charts into a full-table scan.
@@ -114,10 +117,13 @@ export function UserConsumptionBreakdown(props: UserConsumptionBreakdownProps) {
   })
 
   const rows = useMemo(() => data?.rows ?? [], [data])
-  const filterOptions = useMemo(() => buildBreakdownFilterOptions(rows), [rows])
+  const filterOptions = useMemo(
+    () => buildBreakdownFilterOptions(rows, groupRatios),
+    [rows, groupRatios]
+  )
   const visibleRows = useMemo(
-    () => filterBreakdownRows(rows, filters),
-    [rows, filters]
+    () => filterBreakdownRows(rows, filters, groupRatios),
+    [rows, filters, groupRatios]
   )
   const summary = useMemo(
     () => summarizeBreakdownRows(visibleRows),
@@ -295,6 +301,7 @@ export function UserConsumptionBreakdown(props: UserConsumptionBreakdownProps) {
           allLabel={t('All Groups')}
           searchPlaceholder={t('Filter by group')}
           options={filterOptions.groups}
+          filter={groupCommandFilter}
           value={filters.use_group}
           onChange={(value) => handleFilterChange('use_group', value)}
         />

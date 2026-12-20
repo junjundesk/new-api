@@ -38,8 +38,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { getGroupModelNames } from '@/features/models/api'
-import { getGroups as getModelGroupNames } from '@/features/users/api'
-import { getUserGroups } from '@/lib/api'
+import { useGroupCatalog } from '@/hooks/use-group-catalog'
 
 import { LOG_TYPE_ALL_VALUE, LOG_TYPE_FILTERS } from '../constants'
 import { buildSearchParams } from '../lib/filter'
@@ -128,16 +127,7 @@ export function CommonLogsFilterBar<TData>(
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
   // 分组选项的来源是模型侧的分组表（分组定价 / 模型分组），不是用户的可用分组。
   // 该列表仅管理员接口暴露，普通用户视图退化为自己的可用分组。
-  const { data: modelGroupNames } = useQuery({
-    queryKey: ['model-group-names'],
-    queryFn: getModelGroupNames,
-    enabled: isAdmin,
-  })
-  const { data: userGroups } = useQuery({
-    queryKey: ['user-groups'],
-    queryFn: getUserGroups,
-    enabled: !isAdmin,
-  })
+  const groupCatalog = useGroupCatalog(isAdmin ? 'all' : 'self')
 
   const searchState = useMemo<CommonLogDraft>(() => {
     const { start, end } = getDefaultTimeRange()
@@ -352,13 +342,6 @@ export function CommonLogsFilterBar<TData>(
       />
     </LogsFilterField>
   )
-  const userGroupRatios = useMemo(() => {
-    const ratios: Record<string, number | string> = {}
-    for (const [name, info] of Object.entries(userGroups?.data ?? {})) {
-      ratios[name] = info.ratio
-    }
-    return ratios
-  }, [userGroups])
 
   const modelFilter = (
     <LogsFilterField>
@@ -376,8 +359,8 @@ export function CommonLogsFilterBar<TData>(
     <LogsFilterField>
       <GroupFilterSelect
         value={filters.group}
-        groups={isAdmin ? modelGroupNames?.data : userGroups?.data}
-        ratios={isAdmin ? modelGroupNames?.ratios : userGroupRatios}
+        groups={groupCatalog.groups}
+        ratios={groupCatalog.ratios}
         onChange={(group) => handleChange('group', group)}
       />
     </LogsFilterField>

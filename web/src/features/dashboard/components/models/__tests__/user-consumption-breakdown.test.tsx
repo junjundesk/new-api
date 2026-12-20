@@ -34,6 +34,7 @@ import type {
   BreakdownFilters,
   UserQuotaBreakdownData,
 } from '@/features/dashboard/types'
+import { api } from '@/lib/api'
 import { dateToUnixTimestamp, getStartOfDay } from '@/lib/time'
 
 import { UserConsumptionBreakdown } from '../user-consumption-breakdown'
@@ -42,10 +43,11 @@ vi.mock('@/features/dashboard/api', () => ({
   getUserQuotaBreakdown: vi.fn(),
 }))
 
+const viewer = vi.hoisted(() => ({ role: 10 }))
 vi.mock('@/stores/auth-store', () => ({
   useAuthStore: (
     selector: (state: { auth: { user: { role: number } } }) => unknown
-  ) => selector({ auth: { user: { role: 10 } } }),
+  ) => selector({ auth: { user: viewer } }),
 }))
 
 vi.mock('react-i18next', () => ({
@@ -153,7 +155,20 @@ function renderPanel() {
 let writeText: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
+  viewer.role = 10
   mockedFetch.mockReset()
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/user/self/groups') {
+      return { data: { success: true, data: { vip: { ratio: 0.6 } } } }
+    }
+    return {
+      data: {
+        success: true,
+        data: ['default', 'vip'],
+        ratios: { default: 0.03, vip: 0.3 },
+      },
+    }
+  })
   writeText = vi.fn(async () => {})
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
@@ -164,6 +179,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   Reflect.deleteProperty(navigator, 'clipboard')
+  vi.restoreAllMocks()
 })
 
 describe('UserConsumptionBreakdown', () => {
@@ -285,5 +301,45 @@ describe('UserConsumptionBreakdown', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'alice' }))
     await waitFor(() => expect(screen.queryByText('vip')).toBeNull())
+  })
+
+  test('filters the group selector by billing ratio', async () => {
+    mockedFetch.mockResolvedValue(payload())
+
+    renderPanel()
+    await screen.findByRole('button', { name: 'alice' })
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Filter by group' }))
+    await user.type(
+      await screen.findByPlaceholderText('Filter by group'),
+      '0.3'
+    )
+
+    expect(
+      await screen.findByRole('option', { name: /vip · 0\.3x/ })
+    ).not.toBeNull()
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    await user.keyboard('{Enter}')
+    expect(screen.queryByRole('button', { name: 'bob' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'alice' })).not.toBeNull()
+  })
+
+  test('regular users search their own ratios without requesting the admin group list', async () => {
+    viewer.role = 1
+    mockedFetch.mockResolvedValue(payload())
+    renderPanel()
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', { name: 'Filter by group' })
+    )
+    await user.type(
+      await screen.findByPlaceholderText('Filter by group'),
+      '0.6x'
+    )
+    expect(
+      await screen.findByRole('option', { name: /vip · 0\.6x/ })
+    ).not.toBeNull()
+    expect(api.get).not.toHaveBeenCalledWith('/api/group/')
   })
 })

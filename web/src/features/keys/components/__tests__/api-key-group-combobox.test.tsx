@@ -103,7 +103,7 @@ const options = [
     ratio: '自动',
   },
   { value: 'default', label: 'default', desc: 'User group', ratio: 1 },
-  { value: 'vip', label: 'vip', desc: 'Priority group', ratio: 3 },
+  { value: 'vip', label: 'vip', desc: 'Priority group', ratio: 0.3 },
   {
     value: 'exclusive-group',
     label: 'exclusive-group',
@@ -223,56 +223,54 @@ describe('API key group combobox Auto effect', () => {
     container.remove()
   })
 
-  test('keeps search and selection behavior while leaving normal groups unstyled', async () => {
-    setReducedMotion(false)
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
+  test.each(['vip', '0.3', '0.3x', 'Priority'])(
+    'searching for %s keeps the matching group selectable by name',
+    async (query) => {
+      setReducedMotion(false)
+      const container = document.createElement('div')
+      document.body.append(container)
+      const root = createRoot(container)
 
-    await act(async () => root.render(<Harness initialValue='auto' />))
+      await act(async () => root.render(<Harness initialValue='auto' />))
 
-    const trigger = getTrigger(container)
-    await act(async () => trigger.click())
+      const trigger = getTrigger(container)
+      await act(async () => trigger.click())
 
-    const searchInput = document.querySelector<HTMLInputElement>(
-      'input[placeholder="Search..."]'
-    )
-    assert.ok(searchInput)
-    await act(async () => {
-      const valueSetter = Object.getOwnPropertyDescriptor(
-        domWindow.HTMLInputElement.prototype,
-        'value'
-      )?.set
-      assert.ok(valueSetter)
-      valueSetter.call(searchInput, 'vip')
-      searchInput.dispatchEvent(
-        new domWindow.Event('input', { bubbles: true }) as unknown as Event
+      const searchInput = document.querySelector<HTMLInputElement>(
+        'input[placeholder="Search..."]'
       )
-    })
+      assert.ok(searchInput)
+      await act(async () => {
+        const valueSetter = Object.getOwnPropertyDescriptor(
+          domWindow.HTMLInputElement.prototype,
+          'value'
+        )?.set
+        assert.ok(valueSetter)
+        valueSetter.call(searchInput, query)
+        searchInput.dispatchEvent(
+          new domWindow.Event('input', { bubbles: true }) as unknown as Event
+        )
+      })
 
-    const visibleOptions = [
-      ...document.querySelectorAll<HTMLElement>('[data-slot="command-item"]'),
-    ]
-    assert.equal(
-      visibleOptions.some((option) =>
-        option.textContent?.includes('Global automatic routing')
-      ),
-      false
-    )
-    const vipOption = getCommandItem('Priority group')
-    await act(async () => vipOption.click())
+      const visibleOptions = [
+        ...document.querySelectorAll<HTMLElement>('[data-slot="command-item"]'),
+      ]
+      assert.equal(visibleOptions.length, 1)
+      const vipOption = getCommandItem('Priority group')
+      await act(async () => vipOption.click())
 
-    assert.equal(
-      container.querySelector('[data-testid="selected-group"]')?.textContent,
-      'vip'
-    )
-    assert.equal(trigger.getAttribute('aria-expanded'), 'false')
-    assert.equal(trigger.hasAttribute('data-auto-group-effect'), false)
-    assert.equal(trigger.querySelector('[data-auto-group-flow-border]'), null)
+      assert.equal(
+        container.querySelector('[data-testid="selected-group"]')?.textContent,
+        'vip'
+      )
+      assert.equal(trigger.getAttribute('aria-expanded'), 'false')
+      assert.equal(trigger.hasAttribute('data-auto-group-effect'), false)
+      assert.equal(trigger.querySelector('[data-auto-group-flow-border]'), null)
 
-    await act(async () => root.unmount())
-    container.remove()
-  })
+      await act(async () => root.unmount())
+      container.remove()
+    }
+  )
 
   test('marks groups with model-specific ratios and leaves normal groups unmarked', async () => {
     setReducedMotion(false)

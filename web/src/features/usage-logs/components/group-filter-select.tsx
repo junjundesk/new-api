@@ -20,18 +20,22 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+  Combobox,
+  ComboboxCollection,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxTrigger,
+} from '@/components/ui/combobox'
 
 import {
   GROUP_FILTER_ALL_VALUE,
   buildGroupFilterOptions,
+  type GroupFilterOption,
 } from '../lib/group-filter'
 
 interface GroupFilterSelectProps {
@@ -45,11 +49,7 @@ export function GroupFilterSelect(props: GroupFilterSelectProps) {
   const { t } = useTranslation()
   const allLabel = t('All Groups')
   const options = useMemo(() => {
-    const base = buildGroupFilterOptions(
-      props.groups,
-      allLabel,
-      props.ratios
-    )
+    const base = buildGroupFilterOptions(props.groups, allLabel, props.ratios)
     if (props.value && !base.some((option) => option.value === props.value)) {
       base.push({ value: props.value, label: props.value })
     }
@@ -57,31 +57,51 @@ export function GroupFilterSelect(props: GroupFilterSelectProps) {
   }, [props.groups, props.value, props.ratios, allLabel])
 
   const selectedValue = props.value || GROUP_FILTER_ALL_VALUE
-  const selectedLabel =
-    options.find((option) => option.value === selectedValue)?.label ?? allLabel
+  const selected = options.find((option) => option.value === selectedValue)
 
   return (
-    <Select
+    <Combobox<GroupFilterOption>
       items={options}
-      value={selectedValue}
-      onValueChange={(value) => {
-        const next =
-          typeof value === 'string' && value ? value : GROUP_FILTER_ALL_VALUE
-        props.onChange(next === GROUP_FILTER_ALL_VALUE ? undefined : next)
+      filter={(option, query) =>
+        option.label.toLowerCase().includes(query.toLowerCase())
+      }
+      value={selected ?? null}
+      autoHighlight
+      onValueChange={(option) => {
+        if (!option) return
+        props.onChange(
+          option.value === GROUP_FILTER_ALL_VALUE ? undefined : option.value
+        )
       }}
     >
-      <SelectTrigger>
-        <SelectValue>{selectedLabel}</SelectValue>
-      </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false}>
-        <SelectGroup>
-          {options.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
+      <ComboboxTrigger
+        render={
+          <Button
+            type='button'
+            variant='outline'
+            className='w-full justify-between font-normal'
+          />
+        }
+      >
+        <span className='truncate'>{selected?.label ?? allLabel}</span>
+      </ComboboxTrigger>
+      <ComboboxContent aria-label={t('Group')} className='min-w-56'>
+        <ComboboxInput
+          showTrigger={false}
+          aria-label={t('Search groups...')}
+          placeholder={t('Search groups...')}
+        />
+        <ComboboxEmpty>{t('No group found.')}</ComboboxEmpty>
+        <ComboboxList>
+          <ComboboxCollection>
+            {(option: GroupFilterOption) => (
+              <ComboboxItem key={option.value} value={option}>
+                <span className='break-all'>{option.label}</span>
+              </ComboboxItem>
+            )}
+          </ComboboxCollection>
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
   )
 }

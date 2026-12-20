@@ -44,6 +44,8 @@ import type {
   FlowNodeFilterOption,
   FlowNodeKind,
 } from '@/features/dashboard/types'
+import { formatGroupOptionLabel } from '@/lib/format'
+import { groupCommandFilter } from '@/lib/group-search'
 
 interface FlowNodeFilterControlProps {
   stages: FlowNodeKind[]
@@ -51,6 +53,7 @@ interface FlowNodeFilterControlProps {
   metricLabel: string
   formatMetricValue: (value: number) => string
   options: FlowNodeFilterOption[]
+  groupRatios?: Record<string, number | string>
   selectedNodes: FlowNodeFilter[]
   onToggleNode: (filter: FlowNodeFilter) => void
   onRemoveNode: (filter: FlowNodeFilter) => void
@@ -131,7 +134,7 @@ export function FlowNodeFilterControl(props: FlowNodeFilterControlProps) {
                 {t('Value metric')}: {props.metricLabel}
               </PopoverDescription>
             </PopoverHeader>
-            <Command>
+            <Command filter={groupCommandFilter}>
               <CommandInput placeholder={t('Filter by node')} />
               <CommandList>
                 <CommandEmpty>{t('No nodes')}</CommandEmpty>
@@ -147,10 +150,17 @@ export function FlowNodeFilterControl(props: FlowNodeFilterControlProps) {
                         const metricValueLabel = props.formatMetricValue(
                           option.valueRaw
                         )
+                        const label =
+                          option.kind === 'group'
+                            ? formatGroupOptionLabel(
+                                option.label,
+                                props.groupRatios?.[option.label]
+                              )
+                            : option.label
                         return (
                           <CommandItem
                             key={key}
-                            value={`${stageLabel} ${option.label} ${props.metricLabel} ${metricValueLabel}`}
+                            value={`${stageLabel} ${label} ${props.metricLabel} ${metricValueLabel}`}
                             data-checked={selectedKeys.has(key)}
                             onSelect={() =>
                               props.onToggleNode({
@@ -165,7 +175,7 @@ export function FlowNodeFilterControl(props: FlowNodeFilterControlProps) {
                               aria-hidden='true'
                             />
                             <span className='min-w-0 flex-1 truncate'>
-                              {option.label}
+                              {label}
                             </span>
                             <span className='text-muted-foreground flex shrink-0 items-center gap-1 text-xs'>
                               <span>{props.metricLabel}</span>

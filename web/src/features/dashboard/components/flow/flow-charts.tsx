@@ -84,6 +84,7 @@ import type {
   FlowOverflowMode,
   FlowRole,
 } from '@/features/dashboard/types'
+import { useGroupCatalog } from '@/hooks/use-group-catalog'
 import { formatQuota } from '@/lib/format'
 import { ROLE } from '@/lib/roles'
 import { computeTimeRange } from '@/lib/time'
@@ -259,6 +260,7 @@ export function FlowCharts(props: FlowChartsProps) {
   const user = useAuthStore((state) => state.auth.user)
   const isRoot = Boolean(user?.role && user.role >= ROLE.SUPER_ADMIN)
   const isAdmin = Boolean(user?.role && user.role >= ROLE.ADMIN)
+  const { ratios: groupRatios } = useGroupCatalog(isAdmin ? 'all' : 'self')
   let flowRole: FlowRole = 'user'
   if (isRoot) {
     flowRole = 'root'
@@ -641,6 +643,7 @@ export function FlowCharts(props: FlowChartsProps) {
             metricLabel={metricLabel}
             formatMetricValue={formatNodeMetricValue}
             options={nodeFilterOptions}
+            groupRatios={maskSensitive ? undefined : groupRatios}
             selectedNodes={selectedNodes}
             onToggleNode={toggleFlowNodeFilter}
             onRemoveNode={removeFlowNodeFilter}

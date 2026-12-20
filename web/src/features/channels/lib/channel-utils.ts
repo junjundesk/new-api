@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { formatCurrencyFromUSD, formatQuotaWithCurrency } from '@/lib/currency'
-import { formatTimestampToDate } from '@/lib/format'
+import { formatGroupOptionLabel, formatTimestampToDate } from '@/lib/format'
 
 import {
   CHANNEL_STATUS_CONFIG,
@@ -252,6 +252,16 @@ export function parseGroupsList(groups: string): string[] {
     }
     return a.localeCompare(b)
   })
+}
+
+export function buildGroupOptions(
+  groups: Iterable<string>,
+  ratios?: Record<string, number | string>
+): { label: string; value: string }[] {
+  return [...new Set(groups)].filter(Boolean).map((group) => ({
+    label: formatGroupOptionLabel(group, ratios?.[group]),
+    value: group,
+  }))
 }
 
 /**

@@ -22,6 +22,7 @@ import type {
   UserQuotaBreakdownGroupedRow,
   UserQuotaBreakdownRow,
 } from '@/features/dashboard/types'
+import { formatGroupOptionLabel } from '@/lib/format'
 import { dateToUnixTimestamp, getEndOfDay, getStartOfDay } from '@/lib/time'
 
 const DAY_SECONDS = 24 * 60 * 60
@@ -124,7 +125,8 @@ export function summarizeBreakdownRows(
  * narrowing never needs another request. Choices are ordered by cost.
  */
 export function buildBreakdownFilterOptions(
-  rows: UserQuotaBreakdownRow[]
+  rows: UserQuotaBreakdownRow[],
+  groupRatios?: Record<string, number | string>
 ): BreakdownFilterOptions {
   const users = new Map<string, BreakdownFilterOption>()
   const groups = new Map<string, BreakdownFilterOption>()
@@ -154,6 +156,13 @@ export function buildBreakdownFilterOptions(
     collect(models, row.model_name, row.quota || 0)
   }
 
+  for (const group of groups.values()) {
+    group.label = formatGroupOptionLabel(
+      group.label,
+      groupRatios?.[group.value]
+    )
+  }
+
   const sorted = (target: Map<string, BreakdownFilterOption>) =>
     [...target.values()].sort((a, b) => b.quota - a.quota)
 
@@ -166,7 +175,8 @@ export function buildBreakdownFilterOptions(
 
 export function filterBreakdownRows(
   rows: UserQuotaBreakdownRow[],
-  filters: BreakdownFilters
+  filters: BreakdownFilters,
+  groupRatios?: Record<string, number | string>
 ): UserQuotaBreakdownRow[] {
   const query = filters.query.trim().toLowerCase()
 
@@ -191,9 +201,13 @@ export function filterBreakdownRows(
     }
     if (!query) return true
 
-    return `${row.username} ${row.use_group} ${row.model_name} ${row.user_id}`
-      .toLowerCase()
-      .includes(query)
+    const text = `${row.username} ${row.use_group} ${row.model_name} ${row.user_id}`
+    if (text.toLowerCase().includes(query)) return true
+    const ratio = groupRatios?.[row.use_group]
+    return (
+      ratio != null &&
+      formatGroupOptionLabel(row.use_group, ratio).toLowerCase().includes(query)
+    )
   })
 }
 

@@ -54,12 +54,15 @@ import {
   DrawerTitle,
   DrawerTrigger,
 } from '@/components/ui/drawer'
+import { Input } from '@/components/ui/input'
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { formatGroupOptionLabel } from '@/lib/format'
+import { filterGroups } from '@/lib/group-search'
 import { cn } from '@/lib/utils'
 
 import {
@@ -77,7 +80,7 @@ interface ModelOption {
 interface GroupOption {
   label: string
   value: string
-  ratio?: number
+  ratio?: number | string | null
   desc?: string
   description?: string
 }
@@ -373,7 +376,17 @@ export const GroupSelector: React.FC<GroupSelectorProps> = React.memo(
   ({ selectedGroup, groups, onGroupChange, className, disabled = false }) => {
     const { t } = useTranslation()
     const [open, setOpen] = useState(false)
+    const [search, setSearch] = useState('')
     const isMobile = useIsMobile()
+    const filteredGroups = useMemo(
+      () => filterGroups(groups, search),
+      [groups, search]
+    )
+
+    const handleOpenChange = (next: boolean) => {
+      setOpen(next)
+      if (!next) setSearch('')
+    }
 
     const currentGroup = useMemo(
       () => groups.find((g) => g.value === selectedGroup),
@@ -384,6 +397,7 @@ export const GroupSelector: React.FC<GroupSelectorProps> = React.memo(
       (value: string) => {
         onGroupChange(value)
         setOpen(false)
+        setSearch('')
       },
       [onGroupChange]
     )
@@ -396,23 +410,15 @@ export const GroupSelector: React.FC<GroupSelectorProps> = React.memo(
             ? 'h-full flex-1 rounded-lg border-0 bg-transparent'
             : 'rounded-lg'
         )}
-        filter={(value, search) => {
-          const group = groups.find((g) => g.value === value)
-          if (!group || !search) return 1
-
-          const searchTerm = search.toLowerCase()
-          const searchableFields = [
-            group.label,
-            group.description || '',
-            group.value,
-          ]
-            .join(' ')
-            .toLowerCase()
-
-          return searchableFields.includes(searchTerm) ? 1 : 0
-        }}
+        shouldFilter={false}
       >
-        <CommandInput placeholder={t('Search groups...')} className='h-9' />
+        <CommandInput
+          aria-label={t('Search groups...')}
+          placeholder={t('Search groups...')}
+          value={search}
+          onValueChange={setSearch}
+          className='h-9'
+        />
         <CommandEmpty>{t('No group found.')}</CommandEmpty>
         <CommandList
           className={isMobile ? '!max-h-full flex-1 p-2' : 'max-h-[240px]'}
@@ -421,7 +427,7 @@ export const GroupSelector: React.FC<GroupSelectorProps> = React.memo(
             <div className='text-muted-foreground px-2 py-1 text-[10px] font-medium'>
               {t('Model Group')}
             </div>
-            {groups.map((group) => (
+            {filteredGroups.map((group) => (
               <CommandItem
                 key={group.value}
                 value={group.value}
@@ -436,17 +442,11 @@ export const GroupSelector: React.FC<GroupSelectorProps> = React.memo(
                 <div className='flex min-w-0 flex-1 items-center gap-2 pr-4'>
                   <div className='flex min-w-0 flex-1 flex-col'>
                     <span className='text-foreground truncate text-[11px] font-medium'>
-                      {group.label}
+                      {formatGroupOptionLabel(group.label, group.ratio)}
                     </span>
                     {(group.desc || group.description) && (
                       <div className='text-muted-foreground truncate text-[9px] leading-tight'>
                         {group.desc || group.description}
-                        {group.ratio && (
-                          <>
-                            {' · '}
-                            {t('Ratio: {{value}}', { value: group.ratio })}
-                          </>
-                        )}
                       </div>
                     )}
                   </div>
@@ -465,7 +465,7 @@ export const GroupSelector: React.FC<GroupSelectorProps> = React.memo(
     )
 
     return isMobile ? (
-      <Drawer open={open} onOpenChange={setOpen}>
+      <Drawer open={open} onOpenChange={handleOpenChange}>
         <DrawerTrigger asChild>
           <GroupTriggerButton
             currentLabel={currentGroup?.label || t('Group')}
@@ -478,57 +478,13 @@ export const GroupSelector: React.FC<GroupSelectorProps> = React.memo(
           <DrawerHeader className='pb-4 text-left'>
             <DrawerTitle>{t('Choose Group')}</DrawerTitle>
           </DrawerHeader>
-          <div className='max-h-[calc(80vh-100px)] overflow-y-auto px-4 pb-6'>
-            <div className='space-y-2'>
-              {groups.map((group) => (
-                <Button
-                  key={group.value}
-                  variant='outline'
-                  onClick={() => handleGroupChange(group.value)}
-                  className={cn(
-                    'flex h-auto w-full items-center justify-between rounded-lg p-4 text-left whitespace-normal',
-                    'border-border hover:bg-accent',
-                    selectedGroup === group.value
-                      ? 'bg-accent border-primary/20'
-                      : 'bg-background'
-                  )}
-                >
-                  <div className='flex min-w-0 flex-1 items-center gap-3'>
-                    <div className='flex min-w-0 flex-1 flex-col'>
-                      <span className='text-foreground text-sm font-medium'>
-                        {group.label}
-                      </span>
-                      {(group.desc || group.description) && (
-                        <div className='text-muted-foreground mt-0.5 text-xs'>
-                          {group.desc || group.description}
-                          {group.ratio && (
-                            <>
-                              {' · '}
-                              {t('Ratio: {{value}}', {
-                                value: group.ratio,
-                              })}
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <Check
-                    className={cn(
-                      'ml-3 h-5 w-5 shrink-0',
-                      selectedGroup === group.value
-                        ? 'opacity-100'
-                        : 'opacity-0'
-                    )}
-                  />
-                </Button>
-              ))}
-            </div>
+          <div className='flex min-h-0 flex-col px-4 pb-6'>
+            {renderGroupCommandContent()}
           </div>
         </DrawerContent>
       </Drawer>
     ) : (
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger
           render={
             <GroupTriggerButton
@@ -587,6 +543,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const [groupSearch, setGroupSearch] = useState('')
   const isMobile = useIsMobile()
   const groupScrollContainerRef = useRef<HTMLDivElement | null>(null)
   const selectedGroupOptionRef = useRef<HTMLButtonElement | null>(null)
@@ -599,6 +556,10 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
   const currentGroup = useMemo(
     () => groups.find((group) => group.value === selectedGroup),
     [groups, selectedGroup]
+  )
+  const filteredGroups = useMemo(
+    () => filterGroups(groups, groupSearch),
+    [groups, groupSearch]
   )
   const filteredModels = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
@@ -620,13 +581,20 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
     })
   }, [models, searchQuery])
 
+  const handleOpenChange = useCallback((next: boolean) => {
+    setOpen(next)
+    if (!next) {
+      setGroupSearch('')
+      setSearchQuery('')
+    }
+  }, [])
+
   const handleModelChange = useCallback(
     (value: string) => {
       onModelChange(value)
-      setOpen(false)
-      setSearchQuery('')
+      handleOpenChange(false)
     },
-    [onModelChange]
+    [handleOpenChange, onModelChange]
   )
 
   const handleGroupChange = useCallback(
@@ -690,21 +658,39 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
         !isMobile && modelGroupSelectorLayoutClasses.groupColumn
       )}
     >
-      <div className='text-muted-foreground px-1 text-[11px] leading-4 font-medium'>
-        {t('Model Group')}
-      </div>
+      <Input
+        type='search'
+        aria-label={t('Search groups...')}
+        placeholder={t('Search groups...')}
+        className='h-8 shrink-0 text-xs'
+        value={groupSearch}
+        onChange={(event) => setGroupSearch(event.target.value)}
+      />
       <div
         className={cn(
           'grid gap-1',
-          !isMobile && modelGroupSelectorLayoutClasses.groupScroll
+          isMobile
+            ? 'max-h-[25vh] overflow-y-auto'
+            : modelGroupSelectorLayoutClasses.groupScroll
         )}
         ref={groupScrollContainerRef}
       >
-        {groups.map((group) => {
+        {filteredGroups.length === 0 && (
+          <div
+            role='status'
+            className='text-muted-foreground px-2 py-1 text-xs'
+          >
+            {t('No group found.')}
+          </div>
+        )}
+        {filteredGroups.map((group) => {
           const isSelected = selectedGroup === group.value
+          const label = formatGroupOptionLabel(group.label, group.ratio)
 
           return (
             <button
+              aria-pressed={isSelected}
+              title={label}
               className={cn(
                 'flex min-w-0 items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-[12px] leading-4 transition-colors',
                 isSelected
@@ -717,9 +703,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
               ref={isSelected ? selectedGroupOptionRef : undefined}
               type='button'
             >
-              <span className='min-w-0 truncate font-medium'>
-                {group.label}
-              </span>
+              <span className='min-w-0 truncate font-medium'>{label}</span>
               <Check
                 className={cn(
                   'size-3.5 shrink-0',
@@ -821,7 +805,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
   )
 
   return isMobile ? (
-    <Drawer open={open} onOpenChange={setOpen}>
+    <Drawer open={open} onOpenChange={handleOpenChange}>
       <DrawerTrigger asChild>{renderTrigger()}</DrawerTrigger>
       <DrawerContent className='flex max-h-[80vh] min-h-[60vh] flex-col'>
         <DrawerHeader className='pb-3 text-left'>
@@ -833,7 +817,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
       </DrawerContent>
     </Drawer>
   ) : (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger render={renderTrigger()} />
       <PopoverContent
         align='end'

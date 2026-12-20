@@ -37,7 +37,11 @@ import {
   getAllModels,
   getGroups,
 } from '../../api'
-import { channelsQueryKeys, validateModelMappingJson } from '../../lib'
+import {
+  buildGroupOptions,
+  channelsQueryKeys,
+  validateModelMappingJson,
+} from '../../lib'
 import type { TagOperationParams } from '../../types'
 import { useChannels } from '../channels-provider'
 import { ModelMappingEditor } from '../model-mapping-editor'
@@ -72,11 +76,7 @@ export function TagBatchEditDialog({
   // Transform groups to multi-select options
   const groupOptions = useMemo(() => {
     if (!groupsData?.data) return []
-    const allGroups = new Set([...groupsData.data, ...groups])
-    return [...allGroups].map((group) => ({
-      value: group,
-      label: group,
-    }))
+    return buildGroupOptions([...groupsData.data, ...groups], groupsData.ratios)
   }, [groupsData, groups])
 
   useEffect(() => {
@@ -280,6 +280,8 @@ export function TagBatchEditDialog({
               <Skeleton className='h-10 w-full' />
             ) : (
               <MultiSelect
+                id='groups'
+                ariaLabel={t('Groups')}
                 options={groupOptions}
                 selected={groups}
                 onChange={setGroups}

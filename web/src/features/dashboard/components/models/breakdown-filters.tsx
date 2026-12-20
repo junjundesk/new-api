@@ -43,6 +43,7 @@ export interface BreakdownFilterSelectProps {
   allLabel: string
   searchPlaceholder: string
   options: BreakdownFilterOption[]
+  filter?: (label: string, search: string) => number
   // Empty string means "do not narrow by this dimension".
   value: string
   onChange: (value: string) => void
@@ -77,7 +78,7 @@ export function BreakdownFilterSelect(props: BreakdownFilterSelectProps) {
         className='w-[min(20rem,calc(100vw-2rem))] p-0'
         align='start'
       >
-        <Command>
+        <Command filter={props.filter}>
           <CommandInput placeholder={props.searchPlaceholder} />
           <CommandList>
             <CommandEmpty>{t('No data')}</CommandEmpty>
