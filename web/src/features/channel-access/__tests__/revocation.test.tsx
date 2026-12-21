@@ -104,7 +104,7 @@ async function renderAccess(canReveal = true) {
   return { router, revoke, user: userEvent.setup() }
 }
 
-it('loads the selected key on demand, copies it, and clears it on close', async () => {
+it('reveals the selected key on demand, copies it automatically, and clears it on close', async () => {
   const post = vi.spyOn(api, 'post').mockResolvedValue({
     data: { success: true, data: { key: 'sk-ext-example' } },
   })
@@ -116,6 +116,7 @@ it('loads the selected key on demand, copies it, and clears it on close', async 
   const input = await screen.findByLabelText('External key')
   expect(input).toHaveAttribute('type', 'text')
   expect(input).toHaveValue('sk-ext-example')
+  expect(await navigator.clipboard.readText()).toBe('sk-ext-example')
   await user.click(screen.getByRole('button', { name: 'Hide' }))
   expect(input).toHaveAttribute('type', 'password')
   await user.click(screen.getByRole('button', { name: 'Copy Key' }))

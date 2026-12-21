@@ -86,12 +86,15 @@ export function ExternalKeyDialog(props: {
 
 export function RevealExternalKey(props: { id: number; name: string }) {
   const { t } = useTranslation()
+  const { copyToClipboard } = useCopyToClipboard()
   const [secret, setSecret] = useState('')
   const [loading, setLoading] = useState(false)
   async function reveal() {
     setLoading(true)
     try {
-      setSecret(await revealExternalKey(props.id))
+      const value = await revealExternalKey(props.id)
+      setSecret(value)
+      await copyToClipboard(value)
     } catch (error) {
       toast.error(
         error instanceof Error && error.message
