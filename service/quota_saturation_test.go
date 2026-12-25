@@ -7,8 +7,10 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	hosttypes "github.com/QuantumNous/new-api/types"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -110,4 +112,34 @@ func TestPreConsumeBillingRejectsNegativeQuotaBeforeDeduction(t *testing.T) {
 	require.Equal(t, types.ErrorCodeModelPriceError, apiErr.GetErrorCode())
 	require.Equal(t, http.StatusBadRequest, apiErr.StatusCode)
 	require.Nil(t, info.Billing)
+}
+
+func TestModelFreeRuleBypassesPreConsumeClampAndAudioQuota(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(nil)
+	info := &relaycommon.RelayInfo{
+		PriceData: hosttypes.PriceData{ModelFreeRule: true},
+		QuotaClamp: &common.QuotaClamp{
+			Op: "QuotaFromFloat", Kind: common.QuotaClampOverflow, Original: 1e30, Clamped: common.MaxQuota,
+		},
+	}
+
+	assert.Nil(t, PreConsumeBilling(ctx, common.MaxQuota, info))
+	assert.Nil(t, info.Billing)
+
+	quota, clamp := calculateAudioQuota(QuotaInfo{
+		UsePrice: true, ModelPrice: 100, GroupRatio: 5,
+		PriceData: &info.PriceData,
+	})
+	assert.Zero(t, quota)
+	assert.Nil(t, clamp)
+}
+
+func TestSettleBillingWaivesFinalChargeForModelFreeRule(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(nil)
+	info := &relaycommon.RelayInfo{PriceData: hosttypes.PriceData{ModelFreeRule: true}}
+
+	require.NoError(t, SettleBilling(ctx, info, 50000))
+	assert.Zero(t, info.FinalPreConsumedQuota)
 }

@@ -85,6 +85,52 @@ func TestPricingBillingRatioResolution(t *testing.T) {
 	}
 }
 
+func TestPricingFreeRulesExposeZeroPriceForTokenAndRequestModels(t *testing.T) {
+	setupPricingBillingTest(t)
+	previousRatios := ratio_setting.ModelRatio2JSONString()
+	previousPrices := ratio_setting.ModelPrice2JSONString()
+	previousFreeRules := ratio_setting.ModelFreeRules2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(previousRatios))
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(previousPrices))
+		require.NoError(t, ratio_setting.UpdateModelFreeRulesByJSONString(previousFreeRules))
+		InvalidatePricingCache()
+	})
+
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"vendor/text-model":25}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"request-model":9000}`))
+	require.NoError(t, ratio_setting.UpdateModelFreeRulesByJSONString(`[
+		{"model":"text-model","match_type":"contains"},
+		{"model":"request-model","match_type":"equals"}
+	]`))
+	insertPricingBillingChannel(t, "vendor/text-model", "default", "", common.ChannelStatusEnabled, true, 10)
+	insertPricingBillingChannel(t, "request-model", "default", "", common.ChannelStatusEnabled, true, 10)
+	RefreshPricing()
+
+	prices := GetPricingForUser("member", map[string]string{"default": "Default"})
+	var tokenModel *Pricing
+	var requestModel *Pricing
+	for index := range prices {
+		switch prices[index].ModelName {
+		case "vendor/text-model":
+			tokenModel = &prices[index]
+		case "request-model":
+			requestModel = &prices[index]
+		}
+	}
+	require.NotNil(t, tokenModel)
+	require.NotNil(t, requestModel)
+	assert.True(t, tokenModel.IsFree)
+	assert.Zero(t, tokenModel.ModelRatio)
+	assert.Zero(t, tokenModel.CompletionRatio)
+	assert.Zero(t, tokenModel.ModelPrice)
+	assert.Zero(t, tokenModel.BillingMode)
+	assert.Empty(t, tokenModel.BillingRatios)
+	assert.Equal(t, 1, requestModel.QuotaType)
+	assert.True(t, requestModel.IsFree)
+	assert.Zero(t, requestModel.ModelPrice)
+}
+
 func TestPricingBillingExcludesUnavailableCandidates(t *testing.T) {
 	setupPricingBillingTest(t)
 	insertPricingBillingChannel(t, "available", "default", `{"model_group_ratios":{"available":1}}`, common.ChannelStatusEnabled, true, 10)

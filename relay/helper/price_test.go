@@ -12,7 +12,9 @@ import (
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	hosttypes "github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -271,4 +273,50 @@ func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T)
 	require.Equal(t, "QuotaFromFloat", clamp.Op)
 	require.Equal(t, common.QuotaClampOverflow, clamp.Kind)
 	require.Nil(t, info.Billing)
+}
+
+func TestModelFreeRuleShortCircuitsAllPriceHelpers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	savedRules := ratio_setting.ModelFreeRules2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelFreeRulesByJSONString(savedRules))
+	})
+	require.NoError(t, ratio_setting.UpdateModelFreeRulesByJSONString(`[{"model":"free-check","match_type":"contains"}]`))
+
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "my-FREE-CHECK-v2",
+		UserGroup:       "default",
+		UsingGroup:      "default",
+	}
+
+	standard, err := ModelPriceHelper(ctx, info, 1000, nil)
+	require.NoError(t, err)
+	assertModelFreeRulePriceData(t, standard)
+	require.True(t, HasModelBillingConfig(info.OriginModelName))
+	require.False(t, info.AllowActivityTokenPackages)
+
+	perCall, err := ModelPriceHelperPerCall(ctx, info)
+	require.NoError(t, err)
+	assertModelFreeRulePriceData(t, perCall)
+
+	tiered, err := modelPriceHelperTiered(ctx, info, 1000, nil, hosttypes.GroupRatioInfo{GroupRatio: 3})
+	require.NoError(t, err)
+	assertModelFreeRulePriceData(t, tiered)
+}
+
+func assertModelFreeRulePriceData(t *testing.T, priceData hosttypes.PriceData) {
+	t.Helper()
+	assert.True(t, priceData.FreeModel)
+	assert.True(t, priceData.ModelFreeRule)
+	assert.Zero(t, priceData.ModelPrice)
+	assert.Zero(t, priceData.ModelRatio)
+	assert.Zero(t, priceData.PreConsumeQuotaBeforeGroup)
+	assert.Zero(t, priceData.QuotaToPreConsume)
+	assert.Zero(t, priceData.Quota)
+	assert.Zero(t, priceData.CompletionRatio)
+	assert.Zero(t, priceData.CacheRatio)
+	assert.Zero(t, priceData.ImageRatio)
+	assert.Zero(t, priceData.AudioRatio)
+	assert.False(t, priceData.UsePrice)
 }

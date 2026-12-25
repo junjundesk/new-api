@@ -296,6 +296,10 @@ export function FetchModelsDialog({
     )
   }
 
+  const selectFilteredModels = () => {
+    setSelectedModels((prev) => [...new Set([...prev, ...filteredModels])])
+  }
+
   const handleModelMappingApply = (
     exposedName: string,
     nextMapping: string
@@ -497,6 +501,17 @@ export function FetchModelsDialog({
             onChange={(e) => setSearchKeyword(e.target.value)}
             className='pl-9'
           />
+        </div>
+        <div className='flex justify-end'>
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            onClick={selectFilteredModels}
+            disabled={filteredModels.length === 0}
+          >
+            {t('Select all (filtered)')}
+          </Button>
         </div>
 
         {/* Tabs for New vs Existing vs Removed */}

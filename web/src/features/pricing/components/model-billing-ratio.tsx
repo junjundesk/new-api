@@ -18,6 +18,7 @@ export function ModelBillingRatio(props: {
 }) {
   const { t } = useTranslation()
   if (
+    props.model.is_free ||
     !props.selectedGroup ||
     props.selectedGroup === FILTER_ALL ||
     !props.model.enable_groups.includes(props.selectedGroup)

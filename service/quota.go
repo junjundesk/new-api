@@ -47,6 +47,9 @@ func hasCustomModelRatio(modelName string, currentRatio float64) bool {
 }
 
 func calculateAudioQuota(info QuotaInfo) (int, *common.QuotaClamp) {
+	if info.PriceData != nil && info.PriceData.ModelFreeRule {
+		return 0, nil
+	}
 	if info.UsePrice {
 		modelPrice := decimal.NewFromFloat(info.ModelPrice)
 		quotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
@@ -92,6 +95,9 @@ func calculateAudioQuota(info QuotaInfo) (int, *common.QuotaClamp) {
 // PreWssConsumeQuota reserves cumulative usage against the selected attempt's
 // frozen price. Final settlement deducts only the difference, not the usage twice.
 func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.RealtimeUsage) error {
+	if relayInfo.PriceData.ModelFreeRule {
+		return nil
+	}
 	price := &relayInfo.PriceData
 	quota, clamp := calculateAudioQuota(QuotaInfo{
 		InputDetails:  TokenDetails{TextTokens: usage.InputTokenDetails.TextTokens, AudioTokens: usage.InputTokenDetails.AudioTokens},

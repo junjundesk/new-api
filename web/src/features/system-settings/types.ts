@@ -224,8 +224,16 @@ export type ContentSettings = {
   MjActionCheckSuccessEnabled: boolean
 }
 
+export type ModelFreeMatchType = 'contains' | 'equals'
+
+export type ModelFreeRule = {
+  model: string
+  match_type: ModelFreeMatchType
+}
+
 export type ModelSettings = {
   TokenModelMappingPresets?: string
+  ModelFreeRules: ModelFreeRule[]
   'global.pass_through_request_enabled': boolean
   'global.thinking_model_blacklist': string
   'global.chat_completions_to_responses_policy': string

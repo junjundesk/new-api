@@ -307,6 +307,10 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo, selected *mode
 			info.PriceData.Quota = finalQuota
 		}
 	}
+	if info.PriceData.ModelFreeRule {
+		finalQuota = 0
+		info.PriceData.Quota = 0
+	}
 
 	return &TaskSubmitResult{
 		UpstreamTaskID: upstreamTaskID,

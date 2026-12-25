@@ -77,6 +77,34 @@ func TestCalculateTextQuotaSummaryUnifiedForClaudeSemantic(t *testing.T) {
 	require.Equal(t, 1488, chatSummary.Quota)
 }
 
+func TestCalculateTextQuotaSummaryKeepsUsageButWaivesModelFreeRule(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "free-text-model",
+		StartTime:       time.Now(),
+		PriceData: hosttypes.PriceData{
+			ModelFreeRule: true,
+			UsePrice:      true,
+			ModelPrice:    10,
+			ModelRatio:    100,
+			GroupRatioInfo: hosttypes.GroupRatioInfo{
+				GroupRatio: 5,
+			},
+		},
+	}
+	usage := &dto.Usage{PromptTokens: 120, CompletionTokens: 30}
+
+	summary := calculateTextQuotaSummary(ctx, info, usage)
+
+	require.Equal(t, 120, summary.PromptTokens)
+	require.Equal(t, 30, summary.CompletionTokens)
+	require.Equal(t, 150, summary.TotalTokens)
+	assert.Zero(t, summary.Quota)
+	assert.Zero(t, summary.AudioInputPrice)
+	assert.True(t, summary.ToolCallSurchargeQuota.IsZero())
+}
+
 func TestCalculateTextQuotaSummaryUsesSplitClaudeCacheCreationRatios(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	w := httptest.NewRecorder()
@@ -642,6 +670,40 @@ func TestCalculateTextQuotaSummaryKeepsPrePRClaudeOpenRouterBilling(t *testing.T
 	require.True(t, summary.IsClaudeUsageSemantic)
 	require.Equal(t, 172, summary.PromptTokens)
 	require.Equal(t, 798, summary.Quota)
+}
+
+func TestCalculateTextQuotaSummaryNormalizesFreeOpenRouterClaudeUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(w)
+
+	relayInfo := &relaycommon.RelayInfo{
+		FinalRequestRelayFormat: types.RelayFormatClaude,
+		OriginModelName:         "anthropic/claude-3.7-sonnet",
+		ChannelMeta: &relaycommon.ChannelMeta{
+			ChannelType: constant.ChannelTypeOpenRouter,
+		},
+		PriceData: hosttypes.PriceData{
+			ModelFreeRule:      true,
+			CacheCreationRatio: 0,
+			GroupRatioInfo:     hosttypes.GroupRatioInfo{GroupRatio: 1},
+		},
+		StartTime: time.Now(),
+	}
+	usage := &dto.Usage{
+		PromptTokens:     2604,
+		CompletionTokens: 383,
+		PromptTokensDetails: dto.InputTokenDetails{
+			CachedTokens: 2432,
+		},
+		Cost: 2.0,
+	}
+
+	summary := calculateTextQuotaSummary(ctx, relayInfo, usage)
+
+	require.Equal(t, 172, summary.PromptTokens)
+	require.Equal(t, 2432, summary.CacheTokens)
+	require.Zero(t, summary.Quota)
 }
 
 func TestComposeTieredTextQuotaKeepsToolCallSurcharges(t *testing.T) {

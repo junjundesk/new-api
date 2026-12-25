@@ -46,7 +46,9 @@ type PriceData struct {
 	PreConsumeQuotaBeforeGroup float64
 	// FreeModel means pre-consume can be skipped entirely, not merely that the
 	// computed quota is zero.
-	FreeModel            bool
+	FreeModel bool
+	// ModelFreeRule marks requests that must remain unbilled through settlement.
+	ModelFreeRule        bool
 	ModelPrice           float64
 	ModelRatio           float64
 	CompletionRatio      float64

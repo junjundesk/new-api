@@ -21,6 +21,9 @@ const (
 // PreConsumeBilling 根据用户计费偏好创建 BillingSession 并执行预扣费。
 // 会话存储在 relayInfo.Billing 上，供后续 Settle / Refund 使用。
 func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycommon.RelayInfo) *types.NewAPIError {
+	if relayInfo != nil && relayInfo.PriceData.ModelFreeRule {
+		return nil
+	}
 	if relayInfo != nil && relayInfo.QuotaClamp != nil {
 		return types.NewErrorWithStatusCode(
 			relayInfo.QuotaClamp,
@@ -54,6 +57,11 @@ func PreConsumeBilling(c *gin.Context, preConsumedQuota int, relayInfo *relaycom
 // PrepareBillingForSelectedChannel refreshes only the routing-dependent part
 // of synchronous pricing. Base prices and expression/request state stay frozen.
 func PrepareBillingForSelectedChannel(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+	if info.PriceData.ModelFreeRule {
+		info.PriceData.QuotaToPreConsume = 0
+		info.PriceData.FreeModel = true
+		return nil
+	}
 	if info.TieredBillingSnapshot != nil {
 		return PrepareTieredBillingForSelectedGroup(c, info)
 	}
@@ -73,6 +81,9 @@ func PrepareBillingForSelectedChannel(c *gin.Context, info *relaycommon.RelayInf
 // existing reservation before sending. Cheaper attempts refund at settlement.
 // BillingSession retains its trusted-user and wallet-arrears contracts.
 func ReserveBilling(c *gin.Context, quota int, info *relaycommon.RelayInfo) *types.NewAPIError {
+	if info.PriceData.ModelFreeRule {
+		return nil
+	}
 	if info.QuotaClamp != nil {
 		return types.NewErrorWithStatusCode(info.QuotaClamp, types.ErrorCodeModelPriceError, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
@@ -99,6 +110,9 @@ func ReserveBilling(c *gin.Context, quota int, info *relaycommon.RelayInfo) *typ
 // SettleBilling 执行计费结算。如果 RelayInfo 上有 BillingSession 则通过 session 结算，
 // 否则回退到旧的 PostConsumeQuota 路径（兼容按次计费等场景）。
 func SettleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuota int) error {
+	if relayInfo.PriceData.ModelFreeRule {
+		actualQuota = 0
+	}
 	if relayInfo.Billing != nil {
 		preConsumed := relayInfo.Billing.GetPreConsumedQuota()
 		delta := actualQuota - preConsumed

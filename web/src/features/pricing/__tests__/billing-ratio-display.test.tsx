@@ -118,6 +118,18 @@ describe('model billing ratio display', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
+  it('hides group ratios when a free model has a selected group', () => {
+    renderUI(
+      <ModelBillingRatio
+        model={{ ...model, is_free: true }}
+        selectedGroup='default'
+      />
+    )
+    expect(
+      screen.queryByRole('button', { name: /Billing ratio/ })
+    ).not.toBeInTheDocument()
+  })
+
   it.each(['channel_model', 'activity', 'user_group', 'group'] as const)(
     'shows the correct %s source',
     (source) => {

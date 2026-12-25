@@ -25,6 +25,7 @@ import { ErrorMappingSection } from './error-mapping-section'
 import { GeminiSettingsCard } from './gemini-settings-card'
 import { GlobalSettingsCard } from './global-settings-card'
 import { GrokSettingsCard } from './grok-settings-card'
+import { ModelFreeRulesSection } from './model-free-rules-section'
 import { RoutingReliabilitySection } from './routing-reliability-section'
 import { TokenModelMappingPresetsCard } from './token-model-mapping-presets-card'
 
@@ -74,6 +75,13 @@ const MODELS_SECTIONS = [
       <TokenModelMappingPresetsCard
         value={settings.TokenModelMappingPresets ?? '[]'}
       />
+    ),
+  },
+  {
+    id: 'model-free-rules',
+    titleKey: 'Model Free Rules',
+    build: (settings: ModelSettings) => (
+      <ModelFreeRulesSection value={settings.ModelFreeRules} />
     ),
   },
   {

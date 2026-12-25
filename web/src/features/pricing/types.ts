@@ -36,6 +36,7 @@ export type BillingRatio = {
 export type PricingModel = {
   id: number
   model_name: string
+  is_free?: boolean
   description?: string
   icon?: string
   vendor_id?: number

@@ -83,11 +83,27 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) hostty
 	return ratio_setting.ResolveModelGroupRatio(relayInfo.UserGroup, relayInfo.UsingGroup, modelName, settings.ModelGroupRatios, activity)
 }
 
-func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (hosttypes.PriceData, error) {
-	modelPrice, usePrice := ratio_setting.GetModelPrice(info.OriginModelName, false)
+func modelFreeRulePriceData(info *relaycommon.RelayInfo, groupRatioInfo hosttypes.GroupRatioInfo) hosttypes.PriceData {
+	priceData := hosttypes.PriceData{
+		BillingModelName: info.OriginModelName,
+		FreeModel:        true,
+		ModelFreeRule:    true,
+		GroupRatioInfo:   groupRatioInfo,
+	}
+	info.PriceData = priceData
+	return priceData
+}
 
-	info.AllowActivityTokenPackages = activityTokenPackagesApply(info)
+func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (hosttypes.PriceData, error) {
+	modelFreeRule := ratio_setting.IsModelFree(info.OriginModelName)
+
+	info.AllowActivityTokenPackages = activityTokenPackagesApply(info) && !modelFreeRule
 	groupRatioInfo := HandleGroupRatio(c, info)
+	if modelFreeRule {
+		return modelFreeRulePriceData(info, groupRatioInfo), nil
+	}
+
+	modelPrice, usePrice := ratio_setting.GetModelPrice(info.OriginModelName, false)
 
 	// Check if this model uses tiered_expr billing
 	if billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeTieredExpr {
@@ -216,6 +232,9 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 	// 按次/任务计费不消耗 token 用量，因此不适用 Token 套餐。
 	info.AllowActivityTokenPackages = false
 	groupRatioInfo := HandleGroupRatio(c, info)
+	if ratio_setting.IsModelFree(info.OriginModelName) {
+		return modelFreeRulePriceData(info, groupRatioInfo), nil
+	}
 
 	modelPrice, success := ratio_setting.GetModelPrice(info.OriginModelName, true)
 	usePrice := success
@@ -289,6 +308,9 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 }
 
 func HasModelBillingConfig(modelName string) bool {
+	if ratio_setting.IsModelFree(modelName) {
+		return true
+	}
 	if _, ok := ratio_setting.GetModelPrice(modelName, false); ok {
 		return true
 	}
@@ -303,6 +325,11 @@ func HasModelBillingConfig(modelName string) bool {
 }
 
 func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta, groupRatioInfo hosttypes.GroupRatioInfo) (hosttypes.PriceData, error) {
+	if ratio_setting.IsModelFree(info.OriginModelName) {
+		info.AllowActivityTokenPackages = false
+		return modelFreeRulePriceData(info, groupRatioInfo), nil
+	}
+
 	exprStr, ok := billing_setting.GetBillingExpr(info.OriginModelName)
 	if !ok {
 		return hosttypes.PriceData{}, fmt.Errorf("model %s is configured as tiered_expr but has no billing expression", info.OriginModelName)

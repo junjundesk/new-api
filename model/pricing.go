@@ -19,6 +19,7 @@ import (
 
 type Pricing struct {
 	ModelName              string                       `json:"model_name"`
+	IsFree                 bool                         `json:"is_free,omitempty"`
 	Description            string                       `json:"description,omitempty"`
 	Icon                   string                       `json:"icon,omitempty"`
 	Tags                   string                       `json:"tags,omitempty"`
@@ -434,37 +435,45 @@ func updatePricing() {
 			pricing.Tags = meta.Tags
 			pricing.VendorID = meta.VendorID
 		}
-		modelPrice, findPrice := ratio_setting.GetModelPrice(model, false)
-		if findPrice {
-			pricing.ModelPrice = modelPrice
-			pricing.QuotaType = 1
+		pricing.IsFree = ratio_setting.IsModelFree(model)
+		if pricing.IsFree {
+			pricing.billingCandidates = nil
+			if _, findPrice := ratio_setting.GetModelPrice(model, false); findPrice {
+				pricing.QuotaType = 1
+			}
 		} else {
-			modelRatio, _, _ := ratio_setting.GetModelRatio(model)
-			pricing.ModelRatio = modelRatio
-			pricing.CompletionRatio = ratio_setting.GetCompletionRatio(model)
-			pricing.QuotaType = 0
-		}
-		if cacheRatio, ok := ratio_setting.GetCacheRatio(model); ok {
-			pricing.CacheRatio = &cacheRatio
-		}
-		if createCacheRatio, ok := ratio_setting.GetCreateCacheRatio(model); ok {
-			pricing.CreateCacheRatio = &createCacheRatio
-		}
-		if imageRatio, ok := ratio_setting.GetImageRatio(model); ok {
-			pricing.ImageRatio = &imageRatio
-		}
-		if ratio_setting.ContainsAudioRatio(model) {
-			audioRatio := ratio_setting.GetAudioRatio(model)
-			pricing.AudioRatio = &audioRatio
-		}
-		if ratio_setting.ContainsAudioCompletionRatio(model) {
-			audioCompletionRatio := ratio_setting.GetAudioCompletionRatio(model)
-			pricing.AudioCompletionRatio = &audioCompletionRatio
-		}
-		if billingMode := billing_setting.GetBillingMode(model); billingMode == "tiered_expr" {
-			if expr, ok := billing_setting.GetBillingExpr(model); ok && strings.TrimSpace(expr) != "" {
-				pricing.BillingMode = billingMode
-				pricing.BillingExpr = expr
+			modelPrice, findPrice := ratio_setting.GetModelPrice(model, false)
+			if findPrice {
+				pricing.ModelPrice = modelPrice
+				pricing.QuotaType = 1
+			} else {
+				modelRatio, _, _ := ratio_setting.GetModelRatio(model)
+				pricing.ModelRatio = modelRatio
+				pricing.CompletionRatio = ratio_setting.GetCompletionRatio(model)
+				pricing.QuotaType = 0
+			}
+			if cacheRatio, ok := ratio_setting.GetCacheRatio(model); ok {
+				pricing.CacheRatio = &cacheRatio
+			}
+			if createCacheRatio, ok := ratio_setting.GetCreateCacheRatio(model); ok {
+				pricing.CreateCacheRatio = &createCacheRatio
+			}
+			if imageRatio, ok := ratio_setting.GetImageRatio(model); ok {
+				pricing.ImageRatio = &imageRatio
+			}
+			if ratio_setting.ContainsAudioRatio(model) {
+				audioRatio := ratio_setting.GetAudioRatio(model)
+				pricing.AudioRatio = &audioRatio
+			}
+			if ratio_setting.ContainsAudioCompletionRatio(model) {
+				audioCompletionRatio := ratio_setting.GetAudioCompletionRatio(model)
+				pricing.AudioCompletionRatio = &audioCompletionRatio
+			}
+			if billingMode := billing_setting.GetBillingMode(model); billingMode == "tiered_expr" {
+				if expr, ok := billing_setting.GetBillingExpr(model); ok && strings.TrimSpace(expr) != "" {
+					pricing.BillingMode = billingMode
+					pricing.BillingExpr = expr
+				}
 			}
 		}
 		pricingMap = append(pricingMap, pricing)

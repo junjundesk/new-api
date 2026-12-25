@@ -146,6 +146,7 @@ func InitOptionMap() {
 	common.OptionMap["TokenModelMappingPresets"] = setting.TokenModelMappingPresets2JSONString()
 	common.OptionMap["ModelRatio"] = ratio_setting.ModelRatio2JSONString()
 	common.OptionMap["ModelPrice"] = ratio_setting.ModelPrice2JSONString()
+	common.OptionMap[ratio_setting.ModelFreeRulesOptionKey] = ratio_setting.ModelFreeRules2JSONString()
 	common.OptionMap["CacheRatio"] = ratio_setting.CacheRatio2JSONString()
 	common.OptionMap["CreateCacheRatio"] = ratio_setting.CreateCacheRatio2JSONString()
 	common.OptionMap["GroupRatio"] = ratio_setting.GroupRatio2JSONString()
@@ -235,6 +236,8 @@ func validateOptionValue(key string, value string) error {
 		if strings.TrimSpace(value) == "" || utf8.RuneCountInString(value) > 8 {
 			return errors.New("custom currency symbol must contain 1 to 8 characters")
 		}
+	case ratio_setting.ModelFreeRulesOptionKey:
+		return ratio_setting.ValidateModelFreeRulesJSON(value)
 	case "USDExchangeRate", "general_setting.custom_currency_exchange_rate", modelPriceCustomRateKey:
 		if !validCurrencyExchangeRate(value) {
 			return errors.New("currency exchange rate must be finite and positive")
@@ -627,6 +630,11 @@ func updateOptionMap(key string, value string) (err error) {
 		err = ratio_setting.UpdateCompletionRatioByJSONString(value)
 	case "ModelPrice":
 		err = ratio_setting.UpdateModelPriceByJSONString(value)
+	case ratio_setting.ModelFreeRulesOptionKey:
+		err = ratio_setting.UpdateModelFreeRulesByJSONString(value)
+		if err == nil {
+			InvalidatePricingCache()
+		}
 	case "CacheRatio":
 		err = ratio_setting.UpdateCacheRatioByJSONString(value)
 	case "CreateCacheRatio":
