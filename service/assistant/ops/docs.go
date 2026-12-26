@@ -346,7 +346,7 @@ var operationDocs = map[string]operationDoc{
 	},
 	"POST /api/channel/rename_group": {
 		Summary:     "Rename a group across channels",
-		Description: "Replace one group name with another in every channel's group list.",
+		Description: "Move channels from an unpriced group only. Use the root pricing group rename flow for configured groups.",
 		Body: []BodyField{
 			{Name: "old_group", Type: "string", Required: true, Description: "Existing group name."},
 			{Name: "new_group", Type: "string", Required: true, Description: "Replacement group name."},
@@ -477,6 +477,15 @@ var operationDocs = map[string]operationDoc{
 			{Name: "value", Type: "string", Required: true, Description: "New value. Booleans are \"true\"/\"false\"; JSON options take the full JSON text."},
 		},
 		Notes: "Read the current value first and change only what was asked. JSON-valued options are replaced as a whole, so send the complete document. Values of credential options (names ending in Key, Secret, Token, Password) are hidden in the transcript; prefer the Settings page for those.",
+	},
+	"POST /api/option/group_rename": {
+		Summary:     "Preview or confirm a pricing group rename",
+		Description: "Preview first. Only after reviewing the impact and explicitly confirming, submit the same body with preview_id to update pricing, permissions and bindings together.",
+		Body: []BodyField{
+			{Name: "renames", Type: "array", Required: true, Description: "Pairs of old_group and new_group."},
+			{Name: "repair", Type: "boolean", Description: "Repair one retired group name by mapping it to a live group."},
+			{Name: "preview_id", Type: "string", Description: "Omit for preview. Supply the matching preview ID only to commit."},
+		},
 	},
 	"POST /api/option/rest_model_ratio": {Summary: "Reset model ratios to defaults", Description: "Discard every customized model ratio and restore the built-in defaults."},
 	"POST /api/system-task/log-cleanup": {

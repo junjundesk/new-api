@@ -1038,58 +1038,16 @@ func RenameChannelGroup(oldGroup string, newGroup string) (int64, error) {
 		return 0, nil
 	}
 
-	var channels []*Channel
-	if err := ApplyChannelGroupFilter(DB.Model(&Channel{}), oldGroup).Find(&channels).Error; err != nil {
+	// Channel-only compatibility path for unpriced groups. Never move accounts
+	// or personal keys under the channel manager permission.
+	m := groupMigration{rename: map[string]string{oldGroup: newGroup}, apply: true, repair: true}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		return m.migrateChannelGroups(lockForUpdate(tx), []string{oldGroup})
+	})
+	if err != nil {
 		return 0, err
 	}
-
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return 0, tx.Error
-	}
-	defer func() {
-		if r := recover(); r != nil {
-			tx.Rollback()
-		}
-	}()
-
-	var updatedCount int64
-	for _, channel := range channels {
-		groups := channel.GetGroups()
-		replaced := false
-		seen := make(map[string]struct{}, len(groups))
-		nextGroups := make([]string, 0, len(groups))
-		for _, group := range groups {
-			if group == oldGroup {
-				group = newGroup
-				replaced = true
-			}
-			if _, exists := seen[group]; exists {
-				continue
-			}
-			seen[group] = struct{}{}
-			nextGroups = append(nextGroups, group)
-		}
-		if !replaced {
-			continue
-		}
-
-		channel.Group = strings.Join(nextGroups, ",")
-		if err := tx.Model(&Channel{}).Where("id = ?", channel.Id).Update("group", channel.Group).Error; err != nil {
-			tx.Rollback()
-			return 0, err
-		}
-		if err := channel.UpdateAbilities(tx); err != nil {
-			tx.Rollback()
-			return 0, err
-		}
-		updatedCount++
-	}
-
-	if err := tx.Commit().Error; err != nil {
-		return 0, err
-	}
-	return updatedCount, nil
+	return int64(m.counts.Channels), nil
 }
 
 func UpdateChannelUsedQuota(id int, quota int) {

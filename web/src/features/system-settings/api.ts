@@ -21,6 +21,8 @@ import { api } from '@/lib/api'
 import type {
   ConfirmPaymentComplianceResponse,
   FetchUpstreamRatiosRequest,
+  GroupRenameRequest,
+  GroupRenameResponse,
   LogCleanupTask,
   LogMigrationStatusResponse,
   LogMigrationTask,
@@ -40,6 +42,14 @@ export async function getSystemOptions() {
 
 export async function updateSystemOption(request: UpdateOptionRequest) {
   const res = await api.put<UpdateOptionResponse>('/api/option/', request)
+  return res.data
+}
+
+export async function renamePricingGroups(request: GroupRenameRequest) {
+  const res = await api.post<GroupRenameResponse>(
+    '/api/option/group_rename',
+    request
+  )
   return res.data
 }
 

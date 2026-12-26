@@ -30,6 +30,7 @@ var auditContentTemplates = map[string]string{
 	"user.passkey_delete":   "Deleted a passkey",
 	"user.reset_passkey":    "Reset the user passkey",
 	"option.update":         "Updated system setting ${key}",
+	"option.group_rename":   "Updated group bindings for ${users} users, ${tokens} API keys and ${channels} channels",
 	"assistant.key_clear":   "Cleared the AI assistant API key",
 
 	"user.email_send":     "Sent email ${subject} to ${sent}/${targeted} recipients (failed: ${failed}, skipped: ${skipped})",

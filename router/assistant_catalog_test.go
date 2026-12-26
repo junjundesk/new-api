@@ -63,6 +63,12 @@ func TestAssistantOperationCatalogCoversDashboardAPIRoutes(t *testing.T) {
 	assert.False(t, assistantops.Visible(rootOption, "admin", common.RoleAdminUser))
 	assert.True(t, assistantops.Visible(rootOption, "admin", common.RoleRootUser))
 
+	rename, ok := assistantops.Find("POST /api/option/group_rename")
+	require.True(t, ok)
+	assert.False(t, assistantops.Visible(rename, "admin", common.RoleAdminUser))
+	assert.True(t, assistantops.Visible(rename, "admin", common.RoleRootUser))
+	assert.Equal(t, assistantops.RiskDestructive, rename.Risk)
+
 	bonusGrant, ok := assistantops.Find("POST /api/user/:id/bonus")
 	require.True(t, ok)
 	assert.Equal(t, assistantops.ScopeAdmin, bonusGrant.Scope)

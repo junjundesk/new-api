@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
   ChevronDown,
@@ -83,8 +82,6 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
-import { renameChannelGroup } from '@/features/channels/api'
-import { channelsQueryKeys } from '@/features/channels/lib/channel-actions'
 
 import { safeJsonParse } from '../utils/json-parser'
 import { GroupModelDescriptionsDialog } from './group-model-descriptions-dialog'
@@ -98,14 +95,16 @@ type GroupRatioVisualEditorProps = {
   maxTokenAutoGroupsField: ReactNode
   groupSpecialUsableGroup: string
   groupModelDescriptions: string
+  onGroupNameChange?: (before: string, after: string | null) => boolean
+  savedNames?: string[]
   onChange: (field: string, value: string) => void
 }
 
 type GroupPricingRow = {
   _id: string
   name: string
-  ratio: string
-  nonStreamingForbidden: boolean
+  ratio?: string
+  topupRatio?: number
   selectable: boolean
   description: string
 }
@@ -175,10 +174,12 @@ function buildGroupPricingRows(
   const rows = [...names].map((name) => ({
     _id: createGroupPricingId(),
     name,
-    ratio: String(normalizeRatio(ratioMap[name])),
-    nonStreamingForbidden: Object.hasOwn(topupMap, name)
-      ? topupMap[name] === 0
-      : false,
+    // Entries may exist only in the visibility map (e.g. auto). Renaming a
+    // different row must not give them a price or drop other stored values.
+    ratio: Object.hasOwn(ratioMap, name)
+      ? String(normalizeRatio(ratioMap[name]))
+      : undefined,
+    topupRatio: Object.hasOwn(topupMap, name) ? topupMap[name] : undefined,
     selectable: Object.hasOwn(usableMap, name),
     description: String(usableMap[name] ?? ''),
   }))
@@ -188,20 +189,18 @@ function buildGroupPricingRows(
 }
 
 function serializeGroupPricingRows(rows: GroupPricingRow[]) {
-  const groupRatio: Record<string, number> = {}
-  const userUsableGroups: Record<string, string> = {}
-  const topupGroupRatio: Record<string, number> = {}
+  const groupRatio: Record<string, number> = Object.create(null)
+  const userUsableGroups: Record<string, string> = Object.create(null)
+  const topupGroupRatio: Record<string, number> = Object.create(null)
 
   for (const row of rows) {
     const name = row.name.trim()
     if (!name) continue
-    groupRatio[name] = normalizeRatio(row.ratio)
+    if (row.ratio !== undefined) groupRatio[name] = normalizeRatio(row.ratio)
     if (row.selectable) {
       userUsableGroups[name] = row.description
     }
-    if (row.nonStreamingForbidden) {
-      topupGroupRatio[name] = 0
-    }
+    if (row.topupRatio !== undefined) topupGroupRatio[name] = row.topupRatio
   }
 
   return {
@@ -290,6 +289,8 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
   maxTokenAutoGroupsField,
   groupSpecialUsableGroup,
   groupModelDescriptions,
+  onGroupNameChange,
+  savedNames,
   onChange,
 }: GroupRatioVisualEditorProps) {
   const { t } = useTranslation()
@@ -380,6 +381,8 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
         userUsableGroups={userUsableGroups}
         topupGroupRatio={topupGroupRatio}
         onChange={onChange}
+        onGroupNameChange={onGroupNameChange}
+        savedNames={savedNames}
         onShowDetail={setDetailGroup}
         onShowDescriptions={setDescriptionGroup}
       />
@@ -482,6 +485,8 @@ type GroupPricingTableProps = {
   userUsableGroups: string
   topupGroupRatio: string
   onChange: (field: string, value: string) => void
+  onGroupNameChange?: (before: string, after: string | null) => boolean
+  savedNames?: string[]
   onShowDetail: (name: string) => void
   onShowDescriptions: (name: string) => void
 }
@@ -491,18 +496,17 @@ function GroupPricingTable({
   userUsableGroups,
   topupGroupRatio,
   onChange,
+  onGroupNameChange,
+  savedNames,
   onShowDetail,
   onShowDescriptions,
 }: GroupPricingTableProps) {
   const { t } = useTranslation()
-  const queryClient = useQueryClient()
   const [rows, setRows] = useState<GroupPricingRow[]>(() =>
     buildGroupPricingRows(groupRatio, userUsableGroups, topupGroupRatio)
   )
   const rowsRef = useRef(rows)
   const [nameDraft, setNameDraft] = useState<GroupNameDraft | null>(null)
-  const [syncChannels, setSyncChannels] = useState(true)
-  const [syncingRowId, setSyncingRowId] = useState<string | null>(null)
 
   useEffect(() => {
     const incomingSignature = sourceGroupPricingSignature(
@@ -528,6 +532,7 @@ function GroupPricingTable({
 
   const emitRows = useCallback(
     (nextRows: GroupPricingRow[]) => {
+      rowsRef.current = nextRows
       setRows(nextRows)
       const serialized = serializeGroupPricingRows(nextRows)
       onChange('GroupRatio', serialized.GroupRatio)
@@ -541,7 +546,7 @@ function GroupPricingTable({
     (
       id: string,
       field: Exclude<keyof GroupPricingRow, '_id'>,
-      value: string | number | boolean
+      value: string | number | boolean | undefined
     ) => {
       emitRows(
         rowsRef.current.map((row) =>
@@ -553,48 +558,25 @@ function GroupPricingTable({
   )
 
   const handleGroupNameBlur = useCallback(
-    async (id: string, rawValue: string) => {
+    (id: string, rawValue: string) => {
       const newName = rawValue.trim()
       const currentRow = rowsRef.current.find((row) => row._id === id)
       setNameDraft(null)
       if (!currentRow || !newName || newName === currentRow.name.trim()) return
 
-      const oldName = currentRow.name.trim()
-      emitRows(
-        rowsRef.current.map((row) =>
-          row._id === id ? { ...row, name: newName } : row
-        )
-      )
-
-      if (syncChannels) {
-        setSyncingRowId(id)
-        try {
-          const response = await renameChannelGroup({
-            old_group: oldName,
-            new_group: newName,
-          })
-          if (!response.success) {
-            toast.error(response.message || t('Failed to sync channels'))
-          } else {
-            toast.success(t('Channels updated successfully'))
-            queryClient.invalidateQueries({ queryKey: channelsQueryKeys.all })
-          }
-        } catch (error) {
-          toast.error(
-            error instanceof Error
-              ? error.message
-              : t('Failed to sync channels')
-          )
-        } finally {
-          setSyncingRowId(null)
-        }
+      if (rowsRef.current.some((row) => row.name.trim() === newName)) {
+        toast.error(t('Duplicate group names: {{names}}', { names: newName }))
+        return
       }
+      if (onGroupNameChange?.(currentRow.name.trim(), newName) === false) return
+      updateRow(id, 'name', newName)
     },
-    [emitRows, queryClient, syncChannels, t]
+    [onGroupNameChange, t, updateRow]
   )
 
   const addRow = useCallback(() => {
     const existingNames = new Set(rowsRef.current.map((row) => row.name))
+    for (const name of savedNames ?? []) existingNames.add(name)
     let index = 1
     let name = `group_${index}`
     while (existingNames.has(name)) {
@@ -607,31 +589,20 @@ function GroupPricingTable({
         _id: createGroupPricingId(),
         name,
         ratio: '1',
-        nonStreamingForbidden: false,
         selectable: true,
         description: '',
       },
     ])
-  }, [emitRows])
+  }, [emitRows, savedNames])
 
   const removeRow = useCallback(
     (id: string) => {
-      emitRows(rowsRef.current.filter((row) => row._id !== id))
+      const row = rowsRef.current.find((item) => item._id === id)
+      if (row) onGroupNameChange?.(row.name, null)
+      emitRows(rowsRef.current.filter((item) => item._id !== id))
     },
-    [emitRows]
+    [emitRows, onGroupNameChange]
   )
-
-  const duplicateNames = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const row of rows) {
-      const name = row.name.trim()
-      if (!name) continue
-      counts.set(name, (counts.get(name) ?? 0) + 1)
-    }
-    return [...counts.entries()]
-      .filter(([, count]) => count > 1)
-      .map(([name]) => name)
-  }, [rows])
 
   return (
     <Card className={sectionCardClassName}>
@@ -644,22 +615,13 @@ function GroupPricingTable({
                 'All group names live here. Ratio applies when calls are billed as this group; forbid non-streaming rejects non-streaming API requests billed as this group with 403.'
               )}
             </CardDescription>
+            <CardDescription>
+              {t(
+                'Saving a renamed group previews changes to channels, API keys and other bindings before syncing them.'
+              )}
+            </CardDescription>
           </div>
           <div className='flex flex-wrap items-center gap-3 sm:self-start'>
-            <div className='flex items-center gap-2'>
-              <Checkbox
-                id='sync-channels-on-group-rename'
-                checked={syncChannels}
-                onCheckedChange={(checked) => setSyncChannels(checked === true)}
-                aria-label={t('Sync channels')}
-              />
-              <Label
-                htmlFor='sync-channels-on-group-rename'
-                className='cursor-pointer text-sm font-normal'
-              >
-                {t('Sync channels')}
-              </Label>
-            </div>
             <Button onClick={addRow} size='sm'>
               <Plus className='mr-2 h-4 w-4' />
               {t('Add group')}
@@ -684,7 +646,7 @@ function GroupPricingTable({
                     value={
                       nameDraft?.rowId === row._id ? nameDraft.value : row.name
                     }
-                    disabled={syncingRowId === row._id}
+                    aria-label={t('Group name')}
                     onChange={(event) =>
                       setNameDraft({
                         rowId: row._id,
@@ -703,7 +665,6 @@ function GroupPricingTable({
                         event.currentTarget.blur()
                       }
                     }}
-                    aria-invalid={duplicateNames.includes(row.name.trim())}
                   />
                 ),
               },
@@ -716,7 +677,7 @@ function GroupPricingTable({
                     type='number'
                     min={0}
                     step={0.1}
-                    value={row.ratio}
+                    value={row.ratio ?? ''}
                     onChange={(event) =>
                       updateRow(row._id, 'ratio', event.target.value)
                     }
@@ -730,12 +691,12 @@ function GroupPricingTable({
                 cell: (row) => (
                   <div className='flex justify-center'>
                     <Checkbox
-                      checked={row.nonStreamingForbidden}
+                      checked={row.topupRatio === 0}
                       onCheckedChange={(checked) =>
                         updateRow(
                           row._id,
-                          'nonStreamingForbidden',
-                          checked === true
+                          'topupRatio',
+                          checked === true ? 0 : undefined
                         )
                       }
                       aria-label={t('Forbid non-streaming')}
@@ -819,14 +780,6 @@ function GroupPricingTable({
               },
             ]}
           />
-
-          {duplicateNames.length > 0 && (
-            <p className='text-destructive text-sm'>
-              {t('Duplicate group names: {{names}}', {
-                names: duplicateNames.join(', '),
-              })}
-            </p>
-          )}
         </div>
       </CardContent>
     </Card>

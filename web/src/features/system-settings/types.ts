@@ -39,6 +39,34 @@ export type UpdateOptionResponse = {
   message: string
 }
 
+export type GroupRename = {
+  old_group: string
+  new_group: string
+}
+
+export type GroupRenameRequest = {
+  renames: GroupRename[]
+  repair: boolean
+  options?: Record<string, string>
+  baseline?: Record<string, string>
+  preview_id?: string
+}
+
+export type GroupRenameImpact = {
+  channels: number
+  tokens: number
+  chains: number
+  users: number
+  subscriptions: number
+  activities: number
+  preview_id: string
+  cache_warning?: boolean
+}
+
+export type GroupRenameResponse = UpdateOptionResponse & {
+  data?: GroupRenameImpact
+}
+
 export type ConfirmPaymentComplianceResponse = {
   success: boolean
   message: string

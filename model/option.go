@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -192,7 +193,13 @@ func InitOptionMap() {
 	loadOptionsFromDatabase()
 }
 
+// Keep a reload that started before a settings transaction from publishing
+// the old values after that transaction has committed.
+var optionWriteMu sync.Mutex
+
 func loadOptionsFromDatabase() {
+	optionWriteMu.Lock()
+	defer optionWriteMu.Unlock()
 	options, _ := AllOption()
 	// If a canonical balance unit exists, do not apply a stale legacy toggle
 	// even transiently while refreshing live payment and quota settings.
@@ -274,6 +281,8 @@ func UpdateOption(key string, value string) error {
 	if err := validateOptionValue(key, value); err != nil {
 		return err
 	}
+	optionWriteMu.Lock()
+	defer optionWriteMu.Unlock()
 	// Save to database first
 	option := Option{
 		Key: key,
@@ -307,18 +316,10 @@ func UpdateOptionsBulk(values map[string]string) error {
 			return err
 		}
 	}
+	optionWriteMu.Lock()
+	defer optionWriteMu.Unlock()
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		for k, v := range values {
-			option := Option{Key: k}
-			if err := tx.FirstOrCreate(&option, Option{Key: k}).Error; err != nil {
-				return err
-			}
-			option.Value = v
-			if err := tx.Save(&option).Error; err != nil {
-				return err
-			}
-		}
-		return nil
+		return saveOptionsTx(tx, values)
 	})
 	if err != nil {
 		return err
@@ -331,16 +332,43 @@ func UpdateOptionsBulk(values map[string]string) error {
 	return nil
 }
 
-func updateOptionMap(key string, value string) (err error) {
-	if key == retiredThemeOptionKey {
-		common.OptionMapRWMutex.Lock()
-		delete(common.OptionMap, key)
-		common.OptionMapRWMutex.Unlock()
-		return nil
+func saveOptionsTx(tx *gorm.DB, values map[string]string) error {
+	for k, v := range values {
+		option := Option{Key: k}
+		if err := tx.FirstOrCreate(&option, Option{Key: k}).Error; err != nil {
+			return err
+		}
+		option.Value = v
+		if err := tx.Save(&option).Error; err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+func updateOptionMap(key string, value string) (err error) {
 	common.OptionMapRWMutex.Lock()
 	defer common.OptionMapRWMutex.Unlock()
+	return updateOptionMapLocked(key, value)
+}
+
+func updateOptionMapLocked(key string, value string) (err error) {
+	if key == retiredThemeOptionKey {
+		delete(common.OptionMap, key)
+		return nil
+	}
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string)
+	}
 	common.OptionMap[key] = value
+	for alias, canonical := range groupRatioAliases {
+		switch key {
+		case canonical:
+			common.OptionMap[alias] = value
+		case alias:
+			common.OptionMap[canonical] = value
+		}
+	}
 	if key == quotaDisplayTypeKey {
 		common.OptionMap["DisplayInCurrencyEnabled"] = strconv.FormatBool(value != operation_setting.QuotaDisplayTypeTokens)
 	}

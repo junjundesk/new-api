@@ -3,6 +3,7 @@ package setting
 import (
 	"fmt"
 	"strconv"
+	"sync"
 	"sync/atomic"
 
 	"github.com/QuantumNous/new-api/common"
@@ -10,6 +11,7 @@ import (
 
 const DefaultMaxTokenAutoGroups = 5
 
+var autoGroupsMu sync.RWMutex
 var autoGroups = []string{
 	"default",
 }
@@ -23,7 +25,7 @@ func init() {
 }
 
 func ContainsAutoGroup(group string) bool {
-	for _, autoGroup := range autoGroups {
+	for _, autoGroup := range GetAutoGroups() {
 		if autoGroup == group {
 			return true
 		}
@@ -32,19 +34,28 @@ func ContainsAutoGroup(group string) bool {
 }
 
 func UpdateAutoGroupsByJsonString(jsonString string) error {
-	autoGroups = make([]string, 0)
-	return common.Unmarshal([]byte(jsonString), &autoGroups)
+	var next []string
+	if err := common.UnmarshalJsonStr(jsonString, &next); err != nil {
+		return err
+	}
+	autoGroupsMu.Lock()
+	autoGroups = next
+	autoGroupsMu.Unlock()
+	return nil
 }
 
 func AutoGroups2JsonString() string {
-	jsonBytes, err := common.Marshal(autoGroups)
+	jsonBytes, err := common.Marshal(GetAutoGroups())
 	if err != nil {
 		return "[]"
 	}
 	return string(jsonBytes)
 }
 
+// GetAutoGroups returns a read-only snapshot. Writers replace the entire slice.
 func GetAutoGroups() []string {
+	autoGroupsMu.RLock()
+	defer autoGroupsMu.RUnlock()
 	return autoGroups
 }
 

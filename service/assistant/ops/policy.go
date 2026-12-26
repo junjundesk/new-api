@@ -186,6 +186,7 @@ var destructiveWrites = map[string]bool{
 	"POST /api/user/manage":                    true, // can delete, demote, or override quota
 	"POST /api/user/bonus/grant_all":           true, // touches every user
 	"PUT /api/option/":                         true, // site-wide configuration
+	"POST /api/option/group_rename":            true, // pricing, permissions and personal key bindings
 	"POST /api/option/rest_model_ratio":        true, // resets model ratios
 	"POST /api/system-task/legacy-log-reclaim": true,
 }

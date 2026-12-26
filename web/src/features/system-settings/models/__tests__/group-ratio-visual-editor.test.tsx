@@ -16,149 +16,58 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import assert from 'node:assert/strict'
+import '@testing-library/jest-dom/vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import i18next from 'i18next'
+import { initReactI18next } from 'react-i18next'
+import { afterEach, expect, it, vi } from 'vitest'
 
-import { Window } from 'happy-dom'
-import { afterAll, beforeAll, describe, test } from 'vitest'
+import { api } from '@/lib/api'
 
-const domWindow = new Window()
-const domGlobals = [
-  'window',
-  'document',
-  'navigator',
-  'HTMLElement',
-  'HTMLInputElement',
-  'HTMLButtonElement',
-  'SVGElement',
-  'Node',
-  'Element',
-  'Event',
-  'CustomEvent',
-  'MutationObserver',
-  'requestAnimationFrame',
-  'cancelAnimationFrame',
-  'getComputedStyle',
-] as const
+import { GroupRatioVisualEditor } from '../group-ratio-visual-editor'
 
-for (const key of domGlobals) {
-  Object.defineProperty(globalThis, key, {
-    configurable: true,
-    value: domWindow[key],
-  })
-}
+await i18next
+  .use(initReactI18next)
+  .init({ lng: 'en', resources: { en: { translation: {} } } })
 
-const { act, useState } = await import('react')
-const { createRoot } = await import('react-dom/client')
-const { QueryClient, QueryClientProvider } =
-  await import('@tanstack/react-query')
-const { createInstance } = await import('i18next')
-const { I18nextProvider, initReactI18next } = await import('react-i18next')
-const { api } = await import('../../../../lib/api')
-const { GroupRatioVisualEditor } = await import('../group-ratio-visual-editor')
-
-const i18n = createInstance()
-await i18n.use(initReactI18next).init({
-  lng: 'en',
-  resources: { en: { translation: {} } },
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
 })
 
-const reactTestGlobals = globalThis as typeof globalThis & {
-  IS_REACT_ACT_ENVIRONMENT?: boolean
-}
-reactTestGlobals.IS_REACT_ACT_ENVIRONMENT = true
-
-function changeInputValue(input: HTMLInputElement, value: string) {
-  const valueSetter = Object.getOwnPropertyDescriptor(
-    domWindow.HTMLInputElement.prototype,
-    'value'
-  )?.set
-  assert.ok(valueSetter)
-  valueSetter.call(input, value)
-  input.dispatchEvent(
-    new domWindow.Event('input', { bubbles: true }) as unknown as Event
+it('stages Enter locally, restores Escape and never posts channel changes on blur', () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  const onChange = vi.fn()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <GroupRatioVisualEditor
+        groupRatio='{"old":1}'
+        topupGroupRatio='{}'
+        userUsableGroups='{}'
+        groupGroupRatio='{}'
+        autoGroups='[]'
+        maxTokenAutoGroupsField={null}
+        groupSpecialUsableGroup='{}'
+        groupModelDescriptions='{}'
+        onChange={onChange}
+      />
+    </QueryClientProvider>
   )
-}
-
-describe('group pricing visual editor', () => {
-  let originalPost: typeof api.post
-
-  beforeAll(() => {
-    originalPost = api.post
-  })
-
-  afterAll(() => {
-    api.post = originalPost
-    domWindow.close()
-  })
-
-  test('commits a renamed group before channel synchronization resolves', async () => {
-    const resolveRename: {
-      current: ((value: { data: { success: boolean } }) => void) | null
-    } = { current: null }
-    const renamePending = new Promise<{ data: { success: boolean } }>(
-      (resolve) => {
-        resolveRename.current = resolve
-      }
-    )
-    api.post = (() => renamePending) as typeof api.post
-
-    const changes: Array<{ field: string; value: string }> = []
-    function ControlledEditor() {
-      const [groupRatio, setGroupRatio] = useState('{"old":1}')
-      const [topupGroupRatio, setTopupGroupRatio] = useState('{}')
-      const [userUsableGroups, setUserUsableGroups] = useState('{}')
-
-      return (
-        <GroupRatioVisualEditor
-          groupRatio={groupRatio}
-          topupGroupRatio={topupGroupRatio}
-          userUsableGroups={userUsableGroups}
-          groupGroupRatio='{}'
-          autoGroups='[]'
-          maxTokenAutoGroupsField={null}
-          groupSpecialUsableGroup='{}'
-          groupModelDescriptions='{}'
-          onChange={(field, value) => {
-            changes.push({ field, value })
-            if (field === 'GroupRatio') setGroupRatio(value)
-            if (field === 'TopupGroupRatio') setTopupGroupRatio(value)
-            if (field === 'UserUsableGroups') setUserUsableGroups(value)
-          }}
-        />
-      )
-    }
-
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
-    const queryClient = new QueryClient()
-
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <I18nextProvider i18n={i18n}>
-            <ControlledEditor />
-          </I18nextProvider>
-        </QueryClientProvider>
-      )
-    })
-
-    const input = container.querySelector<HTMLInputElement>('input:not([type])')
-    assert.ok(input)
-
-    await act(async () => {
-      input.focus()
-      changeInputValue(input, 'renamed')
-      input.blur()
-    })
-
-    assert.equal(changes[0]?.field, 'GroupRatio')
-    assert.match(changes[0]?.value ?? '', /"renamed"\s*:\s*1/)
-
-    resolveRename.current?.({ data: { success: true } })
-    await act(async () => {})
-    await act(async () => root.unmount())
-    container.remove()
-    queryClient.clear()
-  })
+  const input = screen.getByDisplayValue('old')
+  input.focus()
+  fireEvent.change(input, { target: { value: 'ignored' } })
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(input).toHaveValue('old')
+  expect(onChange).not.toHaveBeenCalled()
+  input.focus()
+  fireEvent.change(input, { target: { value: 'renamed' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(onChange).toHaveBeenCalledWith(
+    'GroupRatio',
+    JSON.stringify({ renamed: 1 }, null, 2)
+  )
+  expect(post).not.toHaveBeenCalled()
 })

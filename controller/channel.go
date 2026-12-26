@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -1003,6 +1004,12 @@ func RenameChannelGroup(c *gin.Context) {
 		return
 	}
 
+	// Older dashboards submit this on blur. Moving just the channels of a
+	// configured group would orphan every key that still refers to that group.
+	if ratio_setting.ContainsGroupRatio(oldGroup) {
+		common.ApiErrorMsg(c, "请在分组设置中保存并确认改名，不能仅迁移已定价分组的渠道")
+		return
+	}
 	count, err := model.RenameChannelGroup(oldGroup, newGroup)
 	if err != nil {
 		common.ApiError(c, err)

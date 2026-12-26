@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
@@ -11,6 +12,30 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+// RenameGroups is a root-only settings operation. ChannelWrite by itself
+// must never grant permission to move users, change prices or rebind keys.
+func RenameGroups(c *gin.Context) {
+	var req model.GroupRenameRequest
+	if err := common.DecodeJsonStrict(http.MaxBytesReader(c.Writer, c.Request.Body, 8<<20), &req); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	impact, err := model.RenameGroups(req)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if req.PreviewID != "" {
+		recordManageAudit(c, "option.group_rename", map[string]interface{}{
+			"repair": req.Repair, "renames": req.Renames,
+			"channels": impact.Channels, "tokens": impact.Tokens, "users": impact.Users,
+			"chains": impact.Chains, "subscriptions": impact.Subscriptions, "activities": impact.Activities,
+			"cache_warning": impact.CacheWarning,
+		})
+	}
+	common.ApiSuccess(c, impact)
+}
 
 func GetGroups(c *gin.Context) {
 	groupRatios := ratio_setting.GetGroupRatioCopy()

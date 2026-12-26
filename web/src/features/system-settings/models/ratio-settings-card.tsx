@@ -33,9 +33,11 @@ import { SettingsSection } from '../components/settings-section'
 import { useSaveOptions } from '../hooks/use-save-options'
 import { positiveIntegerSchema } from '../utils/numeric-field'
 import { GroupRatioForm } from './group-ratio-form'
+import { GroupRenameDialog } from './group-rename-dialog'
 import { ModelRatioForm } from './model-ratio-form'
 import { ToolPriceSettings } from './tool-price-settings'
 import { UpstreamRatioSync } from './upstream-ratio-sync'
+import { formatGroupValues, useGroupRename } from './use-group-rename'
 import {
   collectChangedOptionEntries,
   formatJsonForTextarea,
@@ -223,21 +225,6 @@ export function RatioSettingsCard({
     modelNormalizedDefaults.current
   )
 
-  const groupNormalizedDefaults = useRef({
-    GroupRatio: normalizeJsonString(groupDefaults.GroupRatio),
-    TopupGroupRatio: normalizeJsonString(groupDefaults.TopupGroupRatio),
-    UserUsableGroups: normalizeJsonString(groupDefaults.UserUsableGroups),
-    GroupGroupRatio: normalizeJsonString(groupDefaults.GroupGroupRatio),
-    AutoGroups: normalizeJsonString(groupDefaults.AutoGroups),
-    MaxTokenAutoGroups: groupDefaults.MaxTokenAutoGroups,
-    DefaultUseAutoGroup: groupDefaults.DefaultUseAutoGroup,
-    GroupSpecialUsableGroup: normalizeJsonString(
-      groupDefaults.GroupSpecialUsableGroup
-    ),
-    GroupModelDescriptions: normalizeJsonString(
-      groupDefaults.GroupModelDescriptions
-    ),
-  })
   const modelSchema = useMemo(() => createModelSchema(t), [t])
   const groupSchema = useMemo(() => createGroupSchema(t), [t])
 
@@ -264,21 +251,9 @@ export function RatioSettingsCard({
   const groupForm = useForm<GroupFormValues>({
     resolver: zodResolver(groupSchema),
     mode: 'onChange',
-    defaultValues: {
-      ...groupDefaults,
-      GroupRatio: formatJsonForTextarea(groupDefaults.GroupRatio),
-      TopupGroupRatio: formatJsonForTextarea(groupDefaults.TopupGroupRatio),
-      UserUsableGroups: formatJsonForTextarea(groupDefaults.UserUsableGroups),
-      GroupGroupRatio: formatJsonForTextarea(groupDefaults.GroupGroupRatio),
-      AutoGroups: formatJsonForTextarea(groupDefaults.AutoGroups),
-      GroupSpecialUsableGroup: formatJsonForTextarea(
-        groupDefaults.GroupSpecialUsableGroup
-      ),
-      GroupModelDescriptions: formatJsonForTextarea(
-        groupDefaults.GroupModelDescriptions
-      ),
-    },
+    defaultValues: formatGroupValues(groupDefaults),
   })
+  const groups = useGroupRename(groupForm, groupDefaults)
 
   useEffect(() => {
     modelNormalizedDefaults.current = {
@@ -315,39 +290,6 @@ export function RatioSettingsCard({
     })
   }, [modelDefaults, modelForm])
 
-  useEffect(() => {
-    groupNormalizedDefaults.current = {
-      GroupRatio: normalizeJsonString(groupDefaults.GroupRatio),
-      TopupGroupRatio: normalizeJsonString(groupDefaults.TopupGroupRatio),
-      UserUsableGroups: normalizeJsonString(groupDefaults.UserUsableGroups),
-      GroupGroupRatio: normalizeJsonString(groupDefaults.GroupGroupRatio),
-      AutoGroups: normalizeJsonString(groupDefaults.AutoGroups),
-      MaxTokenAutoGroups: groupDefaults.MaxTokenAutoGroups,
-      DefaultUseAutoGroup: groupDefaults.DefaultUseAutoGroup,
-      GroupSpecialUsableGroup: normalizeJsonString(
-        groupDefaults.GroupSpecialUsableGroup
-      ),
-      GroupModelDescriptions: normalizeJsonString(
-        groupDefaults.GroupModelDescriptions
-      ),
-    }
-
-    groupForm.reset({
-      ...groupDefaults,
-      GroupRatio: formatJsonForTextarea(groupDefaults.GroupRatio),
-      TopupGroupRatio: formatJsonForTextarea(groupDefaults.TopupGroupRatio),
-      UserUsableGroups: formatJsonForTextarea(groupDefaults.UserUsableGroups),
-      GroupGroupRatio: formatJsonForTextarea(groupDefaults.GroupGroupRatio),
-      AutoGroups: formatJsonForTextarea(groupDefaults.AutoGroups),
-      GroupSpecialUsableGroup: formatJsonForTextarea(
-        groupDefaults.GroupSpecialUsableGroup
-      ),
-      GroupModelDescriptions: formatJsonForTextarea(
-        groupDefaults.GroupModelDescriptions
-      ),
-    })
-  }, [groupDefaults, groupForm])
-
   const saveModelRatios = useCallback(
     async (values: ModelFormValues) => {
       const normalized = {
@@ -378,45 +320,6 @@ export function RatioSettingsCard({
       if (await saveOptions(updates)) {
         modelNormalizedDefaults.current = normalized
         setSavedModelValues(normalized)
-      }
-    },
-    [saveOptions]
-  )
-
-  const saveGroupRatios = useCallback(
-    async (values: GroupFormValues) => {
-      const normalized = {
-        GroupRatio: normalizeJsonString(values.GroupRatio),
-        TopupGroupRatio: normalizeJsonString(values.TopupGroupRatio),
-        UserUsableGroups: normalizeJsonString(values.UserUsableGroups),
-        GroupGroupRatio: normalizeJsonString(values.GroupGroupRatio),
-        AutoGroups: normalizeJsonString(values.AutoGroups),
-        MaxTokenAutoGroups: values.MaxTokenAutoGroups,
-        DefaultUseAutoGroup: values.DefaultUseAutoGroup,
-        GroupSpecialUsableGroup: normalizeJsonString(
-          values.GroupSpecialUsableGroup
-        ),
-        GroupModelDescriptions: normalizeJsonString(
-          values.GroupModelDescriptions
-        ),
-      }
-
-      // Map form field names to API keys (most are 1:1, except the
-      // group_ratio_setting.* options)
-      const apiKeyMap: Record<string, string> = {
-        GroupSpecialUsableGroup:
-          'group_ratio_setting.group_special_usable_group',
-        GroupModelDescriptions: 'group_ratio_setting.group_model_descriptions',
-      }
-
-      const updates = collectChangedOptionEntries(
-        normalized,
-        groupNormalizedDefaults.current,
-        apiKeyMap
-      )
-
-      if (await saveOptions(updates)) {
-        groupNormalizedDefaults.current = normalized
       }
     },
     [saveOptions]
@@ -464,11 +367,23 @@ export function RatioSettingsCard({
     }
     if (tab === 'groups') {
       return (
-        <GroupRatioForm
-          form={groupForm}
-          onSave={saveGroupRatios}
-          isSaving={isSaving}
-        />
+        <>
+          <GroupRatioForm
+            form={groupForm}
+            onSave={groups.save}
+            isSaving={groups.isSaving || groups.dialog !== null}
+            renames={groups.renames}
+            onGroupNameChange={groups.trackRename}
+            savedNames={groups.savedNames}
+            onRepair={groups.openRepair}
+          />
+          {groups.dialog && (
+            <GroupRenameDialog
+              {...groups.dialog}
+              savedNames={groups.savedNames}
+            />
+          )}
+        </>
       )
     }
     if (tab === 'tool-prices') {

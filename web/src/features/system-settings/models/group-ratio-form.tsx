@@ -33,6 +33,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from '@/components/ui/accordion'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -59,12 +60,13 @@ import {
   SettingsSwitchItem,
 } from '../components/settings-form-layout'
 import { SettingsPageActionsPortal } from '../components/settings-page-context'
+import type { GroupRename } from '../types'
 import { safeJsonParse } from '../utils/json-parser'
 import { safeNumberFieldProps } from '../utils/numeric-field'
 import { GroupRatioVisualEditor } from './group-ratio-visual-editor'
 import { GroupSpecialUsableRulesEditor } from './group-special-usable-editor'
 
-type GroupFormValues = {
+export type GroupFormValues = {
   GroupRatio: string
   TopupGroupRatio: string
   UserUsableGroups: string
@@ -80,16 +82,26 @@ type GroupRatioFormProps = {
   form: UseFormReturn<GroupFormValues>
   onSave: (values: GroupFormValues) => Promise<void>
   isSaving: boolean
+  onGroupNameChange: (before: string, after: string | null) => boolean
+  savedNames: string[]
+  renames: GroupRename[]
+  onRepair: () => void
 }
 
 export const GroupRatioForm = memo(function GroupRatioForm({
   form,
   onSave,
   isSaving,
+  onGroupNameChange,
+  savedNames,
+  renames,
+  onRepair,
 }: GroupRatioFormProps) {
   const { t } = useTranslation()
   const [editMode, setEditMode] = useState<'visual' | 'json'>('visual')
   const [guideOpen, setGuideOpen] = useState(false)
+  const hasRenames = renames.length > 0
+  const unsaved = form.formState.isDirty || hasRenames
 
   const handleFieldChange = useCallback(
     (field: keyof GroupFormValues, value: string) => {
@@ -108,7 +120,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
   const watchedGroupRatio = form.watch('GroupRatio')
   const watchedUserUsableGroups = form.watch('UserUsableGroups')
   const watchedTopupGroupRatio = form.watch('TopupGroupRatio')
-  const groupNames = useMemo(() => {
+  const { groupNames, ambiguous } = useMemo(() => {
     const ratioMap = safeJsonParse<Record<string, number>>(watchedGroupRatio, {
       fallback: {},
       silent: true,
@@ -121,18 +133,57 @@ export const GroupRatioForm = memo(function GroupRatioForm({
       watchedTopupGroupRatio,
       { fallback: {}, silent: true }
     )
-    return [
+    const edited = new Set(Object.keys(ratioMap ?? {}))
+    const groupNames = [
       ...new Set([
-        ...Object.keys(ratioMap),
-        ...Object.keys(usableMap),
-        ...Object.keys(topupMap),
+        ...edited,
+        ...Object.keys(usableMap ?? {}),
+        ...Object.keys(topupMap ?? {}),
       ]),
     ]
-  }, [watchedGroupRatio, watchedUserUsableGroups, watchedTopupGroupRatio])
+    // A JSON removal plus an addition is not proof of a rename. Only the
+    // visual editor can associate an old name with a specific new one.
+    const saved = new Set(savedNames)
+    for (const pair of renames) {
+      if (edited.has(pair.old_group) || !edited.has(pair.new_group)) {
+        return { groupNames, ambiguous: true }
+      }
+      edited.delete(pair.new_group)
+      saved.delete(pair.old_group)
+    }
+    const ambiguous =
+      [...saved].some((name) => !edited.has(name)) &&
+      [...edited].some((name) => !saved.has(name))
+    return { groupNames, ambiguous }
+  }, [
+    watchedGroupRatio,
+    watchedUserUsableGroups,
+    watchedTopupGroupRatio,
+    savedNames,
+    renames,
+  ])
+
+  const submit = form.handleSubmit((values) => {
+    if (!ambiguous && !isSaving) return onSave(values)
+  })
 
   return (
     <div className='space-y-6'>
-      <div className='flex flex-wrap justify-end gap-2'>
+      <div className='flex flex-wrap items-center justify-end gap-2'>
+        {unsaved && (
+          <span className='text-muted-foreground text-xs'>
+            {t('Save or discard group changes before repairing bindings.')}
+          </span>
+        )}
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          disabled={isSaving || unsaved}
+          onClick={onRepair}
+        >
+          {t('Repair historical group bindings')}
+        </Button>
         <Button variant='outline' size='sm' onClick={() => setGuideOpen(true)}>
           <HelpCircle className='mr-2 h-4 w-4' />
           {t('Usage guide')}
@@ -152,6 +203,15 @@ export const GroupRatioForm = memo(function GroupRatioForm({
         </Button>
       </div>
 
+      {ambiguous && (
+        <Alert variant='destructive'>
+          <AlertDescription>
+            {t(
+              'Use the visual editor to rename groups and preserve API key bindings. Save unrelated additions and deletions separately.'
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
       <GroupPricingGuide open={guideOpen} onOpenChange={setGuideOpen} />
 
       <Form {...form}>
@@ -159,8 +219,8 @@ export const GroupRatioForm = memo(function GroupRatioForm({
           <Button
             type='button'
             size='sm'
-            onClick={form.handleSubmit(onSave)}
-            disabled={isSaving}
+            onClick={submit}
+            disabled={isSaving || ambiguous}
           >
             {isSaving ? t('Saving...') : t('Save groups')}
           </Button>
@@ -168,6 +228,8 @@ export const GroupRatioForm = memo(function GroupRatioForm({
         {editMode === 'visual' ? (
           <div className='space-y-6'>
             <GroupRatioVisualEditor
+              onGroupNameChange={onGroupNameChange}
+              savedNames={savedNames}
               groupRatio={form.watch('GroupRatio')}
               topupGroupRatio={form.watch('TopupGroupRatio')}
               userUsableGroups={form.watch('UserUsableGroups')}
@@ -240,7 +302,16 @@ export const GroupRatioForm = memo(function GroupRatioForm({
             />
           </div>
         ) : (
-          <SettingsForm onSubmit={form.handleSubmit(onSave)}>
+          <SettingsForm onSubmit={submit}>
+            <p className='text-muted-foreground text-sm'>
+              {hasRenames
+                ? t(
+                    'Group name maps are read-only while renames are pending. Use the visual editor to adjust them.'
+                  )
+                : t(
+                    'Use the visual editor to rename groups. JSON edits do not migrate bindings.'
+                  )}
+            </p>
             <FormField
               control={form.control}
               name='GroupRatio'
@@ -249,6 +320,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
                   <FormLabel>{t('Group ratios')}</FormLabel>
                   <FormControl>
                     <JsonCodeEditor
+                      disabled={hasRenames}
                       value={field.value}
                       onChange={field.onChange}
                       name={field.name}
@@ -274,6 +346,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
                   <FormLabel>{t('Forbid non-streaming groups')}</FormLabel>
                   <FormControl>
                     <JsonCodeEditor
+                      disabled={hasRenames}
                       value={field.value}
                       onChange={field.onChange}
                       name={field.name}
@@ -300,6 +373,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
                   <FormLabel>{t('Selectable groups')}</FormLabel>
                   <FormControl>
                     <JsonCodeEditor
+                      disabled={hasRenames}
                       value={field.value}
                       onChange={field.onChange}
                       name={field.name}
