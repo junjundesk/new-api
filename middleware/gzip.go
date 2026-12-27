@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"io"
 	"net/http"
+	"sync"
 
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/andybalholm/brotli"
@@ -21,6 +22,55 @@ func (rc *readCloser) Close() error {
 		return rc.closeFn()
 	}
 	return nil
+}
+
+// gzipReaderPool / zstdDecoderPool 复用解压器：两者初始化都会分配可观的内部
+// 状态，而中转请求体解压每个请求都会发生，池化后只做一次 Reset。
+var (
+	gzipReaderPool  sync.Pool
+	zstdDecoderPool sync.Pool
+)
+
+func acquireGzipReader(source io.Reader) (*gzip.Reader, error) {
+	if pooled := gzipReaderPool.Get(); pooled != nil {
+		reader := pooled.(*gzip.Reader)
+		if err := reader.Reset(source); err != nil {
+			gzipReaderPool.Put(reader)
+			return nil, err
+		}
+		return reader, nil
+	}
+	return gzip.NewReader(source)
+}
+
+func releaseGzipReader(reader *gzip.Reader) {
+	if reader == nil {
+		return
+	}
+	_ = reader.Close()
+	gzipReaderPool.Put(reader)
+}
+
+func acquireZstdDecoder(source io.Reader) (*zstd.Decoder, error) {
+	if pooled := zstdDecoderPool.Get(); pooled != nil {
+		decoder := pooled.(*zstd.Decoder)
+		if err := decoder.Reset(source); err != nil {
+			zstdDecoderPool.Put(decoder)
+			return nil, err
+		}
+		return decoder, nil
+	}
+	return zstd.NewReader(source)
+}
+
+func releaseZstdDecoder(decoder *zstd.Decoder) {
+	if decoder == nil {
+		return
+	}
+	// Reset(nil) drops the reference to the previous reader without closing the
+	// decoder, so it can be handed out again by the pool.
+	_ = decoder.Reset(nil)
+	zstdDecoderPool.Put(decoder)
 }
 
 func DecompressRequestMiddleware() gin.HandlerFunc {
@@ -43,7 +93,7 @@ func DecompressRequestMiddleware() gin.HandlerFunc {
 
 		switch c.GetHeader("Content-Encoding") {
 		case "gzip":
-			gzipReader, err := gzip.NewReader(origBody)
+			gzipReader, err := acquireGzipReader(origBody)
 			if err != nil {
 				_ = origBody.Close()
 				c.AbortWithStatus(http.StatusBadRequest)
@@ -53,7 +103,7 @@ func DecompressRequestMiddleware() gin.HandlerFunc {
 			c.Request.Body = wrapMaxBytes(&readCloser{
 				Reader: gzipReader,
 				closeFn: func() error {
-					_ = gzipReader.Close()
+					releaseGzipReader(gzipReader)
 					return origBody.Close()
 				},
 			})
@@ -68,7 +118,7 @@ func DecompressRequestMiddleware() gin.HandlerFunc {
 			})
 			decompressed = true
 		case "zstd":
-			reader, err := zstd.NewReader(origBody)
+			reader, err := acquireZstdDecoder(origBody)
 			if err != nil {
 				_ = origBody.Close()
 				c.AbortWithStatus(http.StatusBadRequest)
@@ -77,7 +127,7 @@ func DecompressRequestMiddleware() gin.HandlerFunc {
 			c.Request.Body = wrapMaxBytes(&readCloser{
 				Reader: reader,
 				closeFn: func() error {
-					reader.Close()
+					releaseZstdDecoder(reader)
 					return origBody.Close()
 				},
 			})

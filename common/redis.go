@@ -2,11 +2,11 @@ package common
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"reflect"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/go-redis/redis/v8"
@@ -15,6 +15,73 @@ import (
 
 var RDB *redis.Client
 var RedisEnabled = true
+
+// redisOpTimeout bounds every Redis round trip so a slow or unreachable server
+// can never pin a request goroutine indefinitely.
+const redisOpTimeout = 3 * time.Second
+
+func redisContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), redisOpTimeout)
+}
+
+// redisStructField describes one struct field for the Redis hash codec. The
+// metadata is computed once per type instead of on every HGETALL/HSET.
+type redisStructField struct {
+	index int
+	name  string
+	kind  reflect.Kind
+	skip  bool
+}
+
+var redisStructFieldsCache sync.Map // reflect.Type -> []redisStructField
+
+func redisStructFields(t reflect.Type) []redisStructField {
+	if cached, ok := redisStructFieldsCache.Load(t); ok {
+		return cached.([]redisStructField)
+	}
+	fields := make([]redisStructField, 0, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		fields = append(fields, redisStructField{
+			index: i,
+			name:  field.Name,
+			kind:  field.Type.Kind(),
+			skip:  field.Type.String() == "gorm.DeletedAt",
+		})
+	}
+	redisStructFieldsCache.Store(t, fields)
+	return fields
+}
+
+var (
+	redisIncrPreserveTTLScript = redis.NewScript(`
+local ttl = redis.call('TTL', KEYS[1])
+if ttl <= 0 then
+  return 0
+end
+redis.call('INCRBY', KEYS[1], ARGV[1])
+redis.call('EXPIRE', KEYS[1], ttl)
+return 1
+`)
+	redisHIncrPreserveTTLScript = redis.NewScript(`
+local ttl = redis.call('TTL', KEYS[1])
+if ttl <= 0 then
+  return 0
+end
+redis.call('HINCRBY', KEYS[1], ARGV[1], ARGV[2])
+redis.call('EXPIRE', KEYS[1], ttl)
+return 1
+`)
+	redisHSetFieldPreserveTTLScript = redis.NewScript(`
+local ttl = redis.call('TTL', KEYS[1])
+if ttl <= 0 then
+  return 0
+end
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+redis.call('EXPIRE', KEYS[1], ttl)
+return 1
+`)
+)
 
 func RedisKeyCacheSeconds() int {
 	return SyncFrequency
@@ -36,7 +103,7 @@ func InitRedisClient() (err error) {
 	if err != nil {
 		FatalLog("failed to parse Redis connection string: " + err.Error())
 	}
-	opt.PoolSize = GetEnvOrDefault("REDIS_POOL_SIZE", 10)
+	opt.PoolSize = GetEnvOrDefault("REDIS_POOL_SIZE", 100)
 	RDB = redis.NewClient(opt)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -65,7 +132,8 @@ func RedisSet(key string, value string, expiration time.Duration) error {
 	if DebugEnabled {
 		SysLog(fmt.Sprintf("Redis SET: key=%s, value=%s, expiration=%v", key, value, expiration))
 	}
-	ctx := context.Background()
+	ctx, cancel := redisContext()
+	defer cancel()
 	return RDB.Set(ctx, key, value, expiration).Err()
 }
 
@@ -73,7 +141,8 @@ func RedisGet(key string) (string, error) {
 	if DebugEnabled {
 		SysLog(fmt.Sprintf("Redis GET: key=%s", key))
 	}
-	ctx := context.Background()
+	ctx, cancel := redisContext()
+	defer cancel()
 	val, err := RDB.Get(ctx, key).Result()
 	return val, err
 }
@@ -92,7 +161,8 @@ func RedisDel(key string) error {
 	if DebugEnabled {
 		SysLog(fmt.Sprintf("Redis DEL: key=%s", key))
 	}
-	ctx := context.Background()
+	ctx, cancel := redisContext()
+	defer cancel()
 	return RDB.Del(ctx, key).Err()
 }
 
@@ -100,7 +170,8 @@ func RedisDelKey(key string) error {
 	if DebugEnabled {
 		SysLog(fmt.Sprintf("Redis DEL Key: key=%s", key))
 	}
-	ctx := context.Background()
+	ctx, cancel := redisContext()
+	defer cancel()
 	return RDB.Del(ctx, key).Err()
 }
 
@@ -108,39 +179,29 @@ func RedisHSetObj(key string, obj interface{}, expiration time.Duration) error {
 	if DebugEnabled {
 		SysLog(fmt.Sprintf("Redis HSET: key=%s, obj=%+v, expiration=%v", key, obj, expiration))
 	}
-	ctx := context.Background()
+	ctx, cancel := redisContext()
+	defer cancel()
 
-	data := make(map[string]interface{})
-
-	// 使用反射遍历结构体字段
 	v := reflect.ValueOf(obj).Elem()
-	t := v.Type()
-	for i := 0; i < v.NumField(); i++ {
-		field := t.Field(i)
-		value := v.Field(i)
-
-		// Skip DeletedAt field
-		if field.Type.String() == "gorm.DeletedAt" {
+	fields := redisStructFields(v.Type())
+	data := make(map[string]interface{}, len(fields))
+	for _, field := range fields {
+		if field.skip {
 			continue
 		}
-
-		// 处理指针类型
+		value := v.Field(field.index)
 		if value.Kind() == reflect.Ptr {
 			if value.IsNil() {
-				data[field.Name] = ""
+				data[field.name] = ""
 				continue
 			}
 			value = value.Elem()
 		}
-
-		// 处理布尔类型
 		if value.Kind() == reflect.Bool {
-			data[field.Name] = strconv.FormatBool(value.Bool())
+			data[field.name] = strconv.FormatBool(value.Bool())
 			continue
 		}
-
-		// 其他类型直接转换为字符串
-		data[field.Name] = fmt.Sprintf("%v", value.Interface())
+		data[field.name] = fmt.Sprintf("%v", value.Interface())
 	}
 
 	txn := RDB.TxPipeline()
@@ -162,7 +223,8 @@ func RedisHGetObj(key string, obj interface{}) error {
 	if DebugEnabled {
 		SysLog(fmt.Sprintf("Redis HGETALL: key=%s", key))
 	}
-	ctx := context.Background()
+	ctx, cancel := redisContext()
+	defer cancel()
 
 	result, err := RDB.HGetAll(ctx, key).Result()
 	if err != nil {
@@ -184,54 +246,56 @@ func RedisHGetObj(key string, obj interface{}) error {
 		return fmt.Errorf("obj must be a pointer to a struct, got pointer to %T", v.Interface())
 	}
 
-	t := v.Type()
-	for i := 0; i < v.NumField(); i++ {
-		field := t.Field(i)
-		fieldName := field.Name
-		if value, ok := result[fieldName]; ok {
-			fieldValue := v.Field(i)
+	for _, field := range redisStructFields(v.Type()) {
+		if field.skip {
+			continue
+		}
+		value, ok := result[field.name]
+		if !ok {
+			continue
+		}
+		fieldValue := v.Field(field.index)
 
-			// Handle pointer types
-			if fieldValue.Kind() == reflect.Ptr {
-				if value == "" {
-					continue
-				}
-				if fieldValue.IsNil() {
-					fieldValue.Set(reflect.New(fieldValue.Type().Elem()))
-				}
-				fieldValue = fieldValue.Elem()
+		// Handle pointer types
+		if fieldValue.Kind() == reflect.Ptr {
+			if value == "" {
+				continue
 			}
+			if fieldValue.IsNil() {
+				fieldValue.Set(reflect.New(fieldValue.Type().Elem()))
+			}
+			fieldValue = fieldValue.Elem()
+		}
 
-			// Enhanced type handling for Token struct
-			switch fieldValue.Kind() {
-			case reflect.String:
-				fieldValue.SetString(value)
-			case reflect.Int, reflect.Int64:
-				intValue, err := strconv.ParseInt(value, 10, 64)
-				if err != nil {
-					return fmt.Errorf("failed to parse int field %s: %w", fieldName, err)
-				}
-				fieldValue.SetInt(intValue)
-			case reflect.Bool:
-				boolValue, err := strconv.ParseBool(value)
-				if err != nil {
-					return fmt.Errorf("failed to parse bool field %s: %w", fieldName, err)
-				}
-				fieldValue.SetBool(boolValue)
-			case reflect.Struct:
-				// Special handling for gorm.DeletedAt
-				if fieldValue.Type().String() == "gorm.DeletedAt" {
-					if value != "" {
-						timeValue, err := time.Parse(time.RFC3339, value)
-						if err != nil {
-							return fmt.Errorf("failed to parse DeletedAt field %s: %w", fieldName, err)
-						}
-						fieldValue.Set(reflect.ValueOf(gorm.DeletedAt{Time: timeValue, Valid: true}))
+		// Enhanced type handling for Token struct
+		switch fieldValue.Kind() {
+		case reflect.String:
+			fieldValue.SetString(value)
+		case reflect.Int, reflect.Int64:
+			intValue, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				return fmt.Errorf("failed to parse int field %s: %w", field.name, err)
+			}
+			fieldValue.SetInt(intValue)
+		case reflect.Bool:
+			boolValue, err := strconv.ParseBool(value)
+			if err != nil {
+				return fmt.Errorf("failed to parse bool field %s: %w", field.name, err)
+			}
+			fieldValue.SetBool(boolValue)
+		case reflect.Struct:
+			// Special handling for gorm.DeletedAt
+			if fieldValue.Type().String() == "gorm.DeletedAt" {
+				if value != "" {
+					timeValue, err := time.Parse(time.RFC3339, value)
+					if err != nil {
+						return fmt.Errorf("failed to parse DeletedAt field %s: %w", field.name, err)
 					}
+					fieldValue.Set(reflect.ValueOf(gorm.DeletedAt{Time: timeValue, Valid: true}))
 				}
-			default:
-				return fmt.Errorf("unsupported field type: %s for field %s", fieldValue.Kind(), fieldName)
 			}
+		default:
+			return fmt.Errorf("unsupported field type: %s for field %s", fieldValue.Kind(), field.name)
 		}
 	}
 
@@ -243,85 +307,27 @@ func RedisIncr(key string, delta int64) error {
 	if DebugEnabled {
 		SysLog(fmt.Sprintf("Redis INCR: key=%s, delta=%d", key, delta))
 	}
-	// 检查键的剩余生存时间
-	ttlCmd := RDB.TTL(context.Background(), key)
-	ttl, err := ttlCmd.Result()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		return fmt.Errorf("failed to get TTL: %w", err)
-	}
-
-	// 只有在 key 存在且有 TTL 时才需要特殊处理
-	if ttl > 0 {
-		ctx := context.Background()
-		// 开始一个Redis事务
-		txn := RDB.TxPipeline()
-
-		// 减少余额
-		decrCmd := txn.IncrBy(ctx, key, delta)
-		if err := decrCmd.Err(); err != nil {
-			return err // 如果减少失败，则直接返回错误
-		}
-
-		// 重新设置过期时间，使用原来的过期时间
-		txn.Expire(ctx, key, ttl)
-
-		// 执行事务
-		_, err = txn.Exec(ctx)
-		return err
-	}
-	return nil
+	ctx, cancel := redisContext()
+	defer cancel()
+	// Single round trip: only keys that already carry a TTL are incremented,
+	// and the original TTL is preserved.
+	return redisIncrPreserveTTLScript.Run(ctx, RDB, []string{key}, delta).Err()
 }
 
 func RedisHIncrBy(key, field string, delta int64) error {
 	if DebugEnabled {
 		SysLog(fmt.Sprintf("Redis HINCRBY: key=%s, field=%s, delta=%d", key, field, delta))
 	}
-	ttlCmd := RDB.TTL(context.Background(), key)
-	ttl, err := ttlCmd.Result()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		return fmt.Errorf("failed to get TTL: %w", err)
-	}
-
-	if ttl > 0 {
-		ctx := context.Background()
-		txn := RDB.TxPipeline()
-
-		incrCmd := txn.HIncrBy(ctx, key, field, delta)
-		if err := incrCmd.Err(); err != nil {
-			return err
-		}
-
-		txn.Expire(ctx, key, ttl)
-
-		_, err = txn.Exec(ctx)
-		return err
-	}
-	return nil
+	ctx, cancel := redisContext()
+	defer cancel()
+	return redisHIncrPreserveTTLScript.Run(ctx, RDB, []string{key}, field, delta).Err()
 }
 
 func RedisHSetField(key, field string, value interface{}) error {
 	if DebugEnabled {
 		SysLog(fmt.Sprintf("Redis HSET field: key=%s, field=%s, value=%v", key, field, value))
 	}
-	ttlCmd := RDB.TTL(context.Background(), key)
-	ttl, err := ttlCmd.Result()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		return fmt.Errorf("failed to get TTL: %w", err)
-	}
-
-	if ttl > 0 {
-		ctx := context.Background()
-		txn := RDB.TxPipeline()
-
-		hsetCmd := txn.HSet(ctx, key, field, value)
-		if err := hsetCmd.Err(); err != nil {
-			return err
-		}
-
-		txn.Expire(ctx, key, ttl)
-
-		_, err = txn.Exec(ctx)
-		return err
-	}
-	return nil
+	ctx, cancel := redisContext()
+	defer cancel()
+	return redisHSetFieldPreserveTTLScript.Run(ctx, RDB, []string{key}, field, value).Err()
 }

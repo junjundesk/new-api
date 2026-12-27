@@ -17,6 +17,11 @@ import (
 )
 
 var group2model2channels map[string]map[string][]int // enabled channel
+// group2model2selection 是 group2model2channels 的预计算视图：每个
+// (group, model) 的候选渠道已按优先级分桶，并算好权重和与平滑系数，
+// 请求路径只做一次加权随机，不再每请求分配 map/切片或排序。
+var group2model2selection map[string]map[string]*modelChannelSelection
+
 // group2mappedModelIndex 按渠道 model_mapping 的源模型（左侧键）建立分组反向索引，
 // 使请求模型只在 model_mapping 里出现、未写进渠道模型列表时也能选到渠道。
 // 索引只在缓存初始化/刷新时构建，查询路径不访问数据库。
@@ -38,6 +43,129 @@ type channelMappedModelIndex struct {
 type channelMappedWildcardEntry struct {
 	prefix   string
 	channels []int
+}
+
+// channelPriorityBucket 是同一优先级下的一组候选渠道及其权重预计算结果。
+type channelPriorityBucket struct {
+	priority            int64
+	channelIds          []int
+	sumWeight           int
+	smoothingFactor     int
+	smoothingAdjustment int
+	totalWeight         int
+}
+
+// modelChannelSelection 保存某个 (group, model) 的优先级分桶结果。
+type modelChannelSelection struct {
+	buckets       []channelPriorityBucket
+	channelCount  int
+	hasPathScoped bool
+	// hasMissing 表示快照里的渠道 ID 在 channelsIDM 中缺失，此时回退到按需
+	// 计算路径以保留原有的数据库一致性错误。
+	hasMissing bool
+}
+
+// needsPathFilter 报告该模型是否必须按请求路径重新过滤候选渠道。
+// 只有 Advanced Custom（type 58）渠道受请求路径约束，其余渠道直接走预计算桶。
+func (s *modelChannelSelection) needsPathFilter(requestPath string) bool {
+	return requestPath != "" && s.hasPathScoped
+}
+
+func buildModelChannelSelection(channels []int, id2channel map[int]*Channel) *modelChannelSelection {
+	selection := &modelChannelSelection{channelCount: len(channels)}
+	if len(channels) == 0 {
+		return selection
+	}
+	for _, channelId := range channels {
+		channel, ok := id2channel[channelId]
+		if !ok {
+			continue
+		}
+		if channel.Type == constant.ChannelTypeAdvancedCustom {
+			selection.hasPathScoped = true
+			break
+		}
+	}
+	// channels 已按优先级降序排列，顺序扫描即可分桶。
+	for _, channelId := range channels {
+		channel, ok := id2channel[channelId]
+		if !ok {
+			selection.hasMissing = true
+			continue
+		}
+		priority := channel.GetPriority()
+		if len(selection.buckets) == 0 || selection.buckets[len(selection.buckets)-1].priority != priority {
+			selection.buckets = append(selection.buckets, channelPriorityBucket{priority: priority})
+		}
+		bucket := &selection.buckets[len(selection.buckets)-1]
+		bucket.channelIds = append(bucket.channelIds, channelId)
+		bucket.sumWeight += channel.GetWeight()
+	}
+	for i := range selection.buckets {
+		bucket := &selection.buckets[i]
+		bucket.smoothingFactor = 1
+		if bucket.sumWeight == 0 {
+			bucket.sumWeight = len(bucket.channelIds) * 100
+			bucket.smoothingAdjustment = 100
+		} else if bucket.sumWeight/len(bucket.channelIds) < 10 {
+			bucket.smoothingFactor = 100
+		}
+		bucket.totalWeight = bucket.sumWeight * bucket.smoothingFactor
+	}
+	return selection
+}
+
+func buildSelectionIndex(model2channels map[string]map[string][]int, id2channel map[int]*Channel) map[string]map[string]*modelChannelSelection {
+	index := make(map[string]map[string]*modelChannelSelection, len(model2channels))
+	for group, channelsByModel := range model2channels {
+		groupIndex := make(map[string]*modelChannelSelection, len(channelsByModel))
+		for modelName, channelIds := range channelsByModel {
+			groupIndex[modelName] = buildModelChannelSelection(channelIds, id2channel)
+		}
+		index[group] = groupIndex
+	}
+	return index
+}
+
+// selectChannelFromSelection 在预计算桶上做加权随机选路。
+// 候选渠道全部缺失时返回一致性错误，与按需计算路径保持一致。
+func selectChannelFromSelection(selection *modelChannelSelection, group string, modelName string, retry int, id2channel map[int]*Channel) (*Channel, error) {
+	if selection.channelCount == 1 {
+		for _, bucket := range selection.buckets {
+			for _, channelId := range bucket.channelIds {
+				if channel, ok := id2channel[channelId]; ok {
+					return channel, nil
+				}
+				return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channelId)
+			}
+		}
+		return nil, nil
+	}
+	if len(selection.buckets) == 0 {
+		return nil, fmt.Errorf("数据库一致性错误，分组 %s 模型 %s 的渠道不存在，请联系管理员修复", group, modelName)
+	}
+	if retry >= len(selection.buckets) {
+		retry = len(selection.buckets) - 1
+	}
+	if retry < 0 {
+		retry = 0
+	}
+	bucket := &selection.buckets[retry]
+	if bucket.totalWeight <= 0 {
+		return nil, errors.New(fmt.Sprintf("no channel found, group: %s, model: %s, priority: %d", group, modelName, bucket.priority))
+	}
+	randomWeight := rand.Intn(bucket.totalWeight)
+	for _, channelId := range bucket.channelIds {
+		channel, ok := id2channel[channelId]
+		if !ok {
+			return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channelId)
+		}
+		randomWeight -= channel.GetWeight()*bucket.smoothingFactor + bucket.smoothingAdjustment
+		if randomWeight < 0 {
+			return channel, nil
+		}
+	}
+	return nil, errors.New("channel not found")
 }
 
 func newChannelMappedModelIndex() *channelMappedModelIndex {
@@ -273,8 +401,11 @@ func reloadChannelCache() error {
 		index.sortChannels(newChannelId2channel)
 	}
 
+	newGroup2model2selection := buildSelectionIndex(newGroup2model2channels, newChannelId2channel)
+
 	channelSyncLock.Lock()
 	group2model2channels = newGroup2model2channels
+	group2model2selection = newGroup2model2selection
 	group2mappedModelIndex = newGroup2mappedModelIndex
 	//channelsIDM = newChannelId2channel
 	for i, channel := range newChannelId2channel {
@@ -319,12 +450,22 @@ func GetRandomSatisfiedChannel(group string, model string, retry int, requestPat
 	channelSyncLock.RLock()
 	defer channelSyncLock.RUnlock()
 
+	// Fast path: use the precomputed priority buckets so a request performs no
+	// map/slice allocation and no sorting. Channels whose routing depends on the
+	// request path (Advanced Custom) still go through per-request filtering.
+	if selection := group2model2selection[group][model]; selection != nil && !selection.hasMissing && !selection.needsPathFilter(requestPath) {
+		return selectChannelFromSelection(selection, group, model, retry, channelsIDM)
+	}
+
 	// First, try to find channels with the exact model name.
 	channels := filterChannelsByRequestPathAndModel(group2model2channels[group][model], requestPath, model)
 
 	// If no channels found, try to find channels with the normalized model name.
 	if len(channels) == 0 {
 		normalizedModel := ratio_setting.FormatMatchingModelName(model)
+		if selection := group2model2selection[group][normalizedModel]; selection != nil && !selection.hasMissing && !selection.needsPathFilter(requestPath) {
+			return selectChannelFromSelection(selection, group, normalizedModel, retry, channelsIDM)
+		}
 		channels = filterChannelsByRequestPathAndModel(group2model2channels[group][normalizedModel], requestPath, model)
 	}
 
@@ -518,6 +659,7 @@ func CacheUpdateChannelStatus(id int, status int) {
 		}
 		// 同步剔除 model_mapping 反向索引，避免禁用渠道继续被映射选路命中
 		removeChannelFromMappedModelIndex(id)
+		group2model2selection = buildSelectionIndex(group2model2channels, channelsIDM)
 	}
 }
 
@@ -556,6 +698,7 @@ func CacheUpdateChannel(channel *Channel) {
 	for _, index := range group2mappedModelIndex {
 		index.sortChannels(channelsIDM)
 	}
+	group2model2selection = buildSelectionIndex(group2model2channels, channelsIDM)
 	logger.LogDebug(nil, "CacheUpdateChannel after: id=%d, name=%s, status=%d, polling_index=%d", channel.Id, channel.Name, channel.Status, channel.ChannelInfo.MultiKeyPollingIndex)
 	// Lock ordering: do NOT hold channelSyncLock while calling
 	// InvalidatePricingCache. GetPricing acquires updatePricingLock first and then

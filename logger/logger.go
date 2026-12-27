@@ -1,6 +1,7 @@
 package logger
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -94,6 +95,8 @@ func LogDebug(ctx context.Context, msg string, args ...any) {
 	}
 }
 
+var logLineBufferPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+
 func logHelper(ctx context.Context, level string, msg string) {
 	var id any = "SYSTEM"
 	if ctx != nil {
@@ -102,13 +105,27 @@ func logHelper(ctx context.Context, level string, msg string) {
 		}
 	}
 	now := time.Now()
+	line := logLineBufferPool.Get().(*bytes.Buffer)
+	line.Reset()
+	line.WriteByte('[')
+	line.WriteString(level)
+	line.WriteString("] ")
+	line.WriteString(now.Format("2006/01/02 - 15:04:05"))
+	line.WriteString(" | ")
+	fmt.Fprint(line, id)
+	line.WriteString(" | ")
+	line.WriteString(msg)
+	line.WriteString(" \n")
 	common.LogWriterMu.RLock()
 	writer := gin.DefaultErrorWriter
 	if level == loggerINFO {
 		writer = gin.DefaultWriter
 	}
-	_, _ = fmt.Fprintf(writer, "[%s] %v | %s | %s \n", level, now.Format("2006/01/02 - 15:04:05"), id, msg)
+	_, _ = writer.Write(line.Bytes())
 	common.LogWriterMu.RUnlock()
+	if line.Cap() <= 64*1024 {
+		logLineBufferPool.Put(line)
+	}
 	logCount++ // we don't need accurate count, so no lock here
 	if logCount > maxLogCount && !setupLogWorking {
 		logCount = 0

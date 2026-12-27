@@ -3,12 +3,12 @@ package model
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/types"
 
@@ -123,6 +123,19 @@ func resolveLogGroupName(userId int, group string) string {
 func createLog(log *Log) error {
 	ensureLogRequestId(log)
 	return LOG_DB.Create(log).Error
+}
+
+// recordIpLogEnabled reports whether the user opted into IP logging. Auth
+// middleware already attaches the user setting to the request context, so the
+// hot path avoids a per-request Redis/DB lookup.
+func recordIpLogEnabled(c *gin.Context, userId int) bool {
+	if c != nil {
+		if setting, ok := common.GetContextKeyType[dto.UserSetting](c, constant.ContextKeyUserSetting); ok {
+			return setting.RecordIpLog
+		}
+	}
+	setting, err := GetUserSetting(userId, false)
+	return err == nil && setting.RecordIpLog
 }
 
 func clickHouseLogOrder(prefix string) string {
@@ -370,7 +383,9 @@ type RecordErrorLogParams struct {
 }
 
 func RecordErrorLog(c *gin.Context, params RecordErrorLogParams) {
-	logger.LogInfo(c, fmt.Sprintf("record error log: userId=%d, channelId=%d, modelName=%s, tokenName=%s, content=%s", params.UserId, params.ChannelId, params.ModelName, params.TokenName, common.LocalLogPreview(params.Content)))
+	if common.DebugEnabled {
+		logger.LogDebug(c, "record error log: userId=%d, channelId=%d, modelName=%s, tokenName=%s, content=%s", params.UserId, params.ChannelId, params.ModelName, params.TokenName, common.LocalLogPreview(params.Content))
+	}
 	username := c.GetString("username")
 	requestId := c.GetString(common.RequestIdKey)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
@@ -380,12 +395,7 @@ func RecordErrorLog(c *gin.Context, params RecordErrorLogParams) {
 	common.AttachClientInfoToOther(other, c.GetHeader("User-Agent"))
 	otherStr := common.MapToJsonStr(other)
 	// 判断是否需要记录 IP
-	needRecordIp := false
-	if settingMap, err := GetUserSetting(params.UserId, false); err == nil {
-		if settingMap.RecordIpLog {
-			needRecordIp = true
-		}
-	}
+	needRecordIp := recordIpLogEnabled(c, params.UserId)
 	log := &Log{
 		UserId:           params.UserId,
 		Username:         username,
@@ -441,7 +451,9 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	if !common.LogConsumeEnabled {
 		return
 	}
-	logger.LogInfo(c, fmt.Sprintf("record consume log: userId=%d, params=%s", userId, common.GetJsonString(params)))
+	if common.DebugEnabled {
+		logger.LogDebug(c, "record consume log: userId=%d, params=%s", userId, common.GetJsonString(params))
+	}
 	username := c.GetString("username")
 	requestId := c.GetString(common.RequestIdKey)
 	upstreamRequestId := c.GetString(common.UpstreamRequestIdKey)
@@ -452,12 +464,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	otherStr := common.MapToJsonStr(params.Other)
 	group := resolveLogGroupName(userId, params.Group)
 	// 判断是否需要记录 IP
-	needRecordIp := false
-	if settingMap, err := GetUserSetting(userId, false); err == nil {
-		if settingMap.RecordIpLog {
-			needRecordIp = true
-		}
-	}
+	needRecordIp := recordIpLogEnabled(c, userId)
 	log := &Log{
 		UserId:           userId,
 		Username:         username,
