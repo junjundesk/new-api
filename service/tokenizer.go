@@ -1,11 +1,23 @@
 package service
 
 import (
+	"crypto/sha256"
 	"sync"
+	"sync/atomic"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/tiktoken-go/tokenizer"
 	"github.com/tiktoken-go/tokenizer/codec"
+)
+
+// tokenCountCache memoizes exact tokenizer results by (model, text). Repeated
+// system prompts and multi-turn prefixes hit the cache instead of re-encoding
+// the whole prompt on every request.
+const tokenCountCacheMaxEntries = 1024
+
+var (
+	tokenCountCache    sync.Map // [32]byte -> int
+	tokenCountCacheLen atomic.Int64
 )
 
 // tokenEncoderMap won't grow after initialization
@@ -54,10 +66,24 @@ func getTokenEncoder(model string) tokenizer.Codec {
 	return modelCodec
 }
 
-func getTokenNum(tokenEncoder tokenizer.Codec, text string) int {
+func getTokenNum(model string, tokenEncoder tokenizer.Codec, text string) int {
 	if text == "" {
 		return 0
 	}
+	hasher := sha256.New()
+	hasher.Write([]byte(model))
+	hasher.Write([]byte{0})
+	hasher.Write([]byte(text))
+	var key [32]byte
+	hasher.Sum(key[:0])
+	if cached, ok := tokenCountCache.Load(key); ok {
+		return cached.(int)
+	}
 	tkm, _ := tokenEncoder.Count(text)
+	if tokenCountCacheLen.Load() < tokenCountCacheMaxEntries {
+		if _, loaded := tokenCountCache.LoadOrStore(key, tkm); !loaded {
+			tokenCountCacheLen.Add(1)
+		}
+	}
 	return tkm
 }

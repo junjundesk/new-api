@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -61,9 +62,24 @@ func SameHTTPOrigin(a, b *url.URL) bool {
 	return aPort == bPort
 }
 
+var (
+	sameOriginRedirectClients     sync.Map // *http.Client -> *http.Client
+	sameOriginRedirectClientCount atomic.Int64
+)
+
+const sameOriginRedirectClientCacheLimit = 256
+
 // WithSameOriginRedirects confines credentials to the original endpoint without
-// mutating the shared client or bypassing its normal redirect checks.
+// mutating the shared client or bypassing its normal redirect checks. The
+// scoped copy is cached per source client because callers invoke this on every
+// request.
 func WithSameOriginRedirects(client *http.Client) *http.Client {
+	if client == nil {
+		return nil
+	}
+	if cached, ok := sameOriginRedirectClients.Load(client); ok {
+		return cached.(*http.Client)
+	}
 	scoped := *client
 	scoped.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) == 0 || !SameHTTPOrigin(via[0].URL, req.URL) {
@@ -77,6 +93,14 @@ func WithSameOriginRedirects(client *http.Client) *http.Client {
 		}
 		return nil
 	}
+	if sameOriginRedirectClientCount.Load() >= sameOriginRedirectClientCacheLimit {
+		return &scoped
+	}
+	actual, loaded := sameOriginRedirectClients.LoadOrStore(client, &scoped)
+	if loaded {
+		return actual.(*http.Client)
+	}
+	sameOriginRedirectClientCount.Add(1)
 	return &scoped
 }
 

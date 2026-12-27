@@ -16,7 +16,7 @@ func recordActivityTokenUsage(relayInfo *relaycommon.RelayInfo, tokens int64) {
 	if grantId <= 0 {
 		return
 	}
-	if err := model.AddActivityGrantTokenUsage(grantId, tokens); err != nil {
+	if err := model.RecordActivityGrantTokenUsage(grantId, tokens); err != nil {
 		common.SysError("failed to add activity grant token usage: " + err.Error())
 	}
 }

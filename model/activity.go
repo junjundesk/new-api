@@ -1037,6 +1037,23 @@ func countActivityRedemptionsForUserCode(tx *gorm.DB, userId int, codeId int) (i
 	return int64(CountActivityRedemptions(grants)), nil
 }
 
+// RecordActivityGrantTokenUsage records token usage for a token-package grant.
+// With batch updates enabled the increments are coalesced so the relay path
+// does not issue one UPDATE per request.
+func RecordActivityGrantTokenUsage(grantId int, tokens int64) error {
+	if grantId <= 0 || tokens <= 0 {
+		return nil
+	}
+	if tokens > ActivityCodeMaxTokenTotal {
+		tokens = ActivityCodeMaxTokenTotal
+	}
+	if common.BatchUpdateEnabled {
+		addNewRecord(BatchUpdateTypeActivityGrantTokenUsage, grantId, int(tokens))
+		return nil
+	}
+	return AddActivityGrantTokenUsage(grantId, tokens)
+}
+
 // AddActivityGrantTokenUsage 原子累加一次请求消耗的 token 到对应 Token 套餐授权。
 // 非套餐授权（token_total=0）或已删除授权的更新会被忽略。
 func AddActivityGrantTokenUsage(grantId int, tokens int64) error {

@@ -451,6 +451,7 @@ func PullOllamaModelStream(baseURL, apiKey, modelName string, progressCallback f
 
 	// 读取流式响应
 	scanner := helper.NewStreamScanner(response.Body)
+	defer scanner.Release()
 	successful := false
 	for scanner.Scan() {
 		line := scanner.Text()

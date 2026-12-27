@@ -67,7 +67,9 @@ func TestMain(m *testing.M) {
 
 func truncate(t *testing.T) {
 	t.Helper()
+	model.FlushPendingLogs()
 	t.Cleanup(func() {
+		model.FlushPendingLogs()
 		model.DB.Exec("DELETE FROM tasks")
 		model.DB.Exec("DELETE FROM users")
 		model.DB.Exec("DELETE FROM tokens")
@@ -330,6 +332,7 @@ func getLastLog(t *testing.T) *model.Log {
 
 func countLogs(t *testing.T) int64 {
 	t.Helper()
+	model.FlushPendingLogs()
 	var count int64
 	model.LOG_DB.Model(&model.Log{}).Count(&count)
 	return count

@@ -405,7 +405,7 @@ func CountTextToken(text string, model string) int {
 	}
 	if common.IsOpenAITextModel(model) {
 		tokenEncoder := getTokenEncoder(model)
-		return getTokenNum(tokenEncoder, text)
+		return getTokenNum(model, tokenEncoder, text)
 	} else {
 		// 非openai模型，使用tiktoken-go计算没有意义，使用估算节省资源
 		return EstimateTokenByModel(model, text)

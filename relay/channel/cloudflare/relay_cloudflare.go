@@ -31,6 +31,7 @@ func convertCf2CompletionsRequest(textRequest dto.GeneralOpenAIRequest) *CfReque
 
 func cfStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*types.NewAPIError, *dto.Usage) {
 	scanner := helper.NewStreamScanner(resp.Body)
+	defer scanner.Release()
 	scanner.Split(bufio.ScanLines)
 
 	helper.SetEventStreamHeaders(c)

@@ -93,6 +93,7 @@ func streamResponseTencent2OpenAI(TencentResponse *TencentChatResponse) *dto.Cha
 func tencentStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	var responseText string
 	scanner := helper.NewStreamScanner(resp.Body)
+	defer scanner.Release()
 	scanner.Split(bufio.ScanLines)
 
 	helper.SetEventStreamHeaders(c)

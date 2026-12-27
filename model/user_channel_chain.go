@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -247,6 +249,41 @@ func GetUserChannelChain(userId int, chainId string) (*UserChannelChain, error) 
 	return &chain, err
 }
 
+// channelChainNameCacheTTL bounds how long a chain display name may be reused
+// by log formatting, which would otherwise query the chain table per log line.
+const channelChainNameCacheTTL = 30 * time.Second
+
+type channelChainNameCacheEntry struct {
+	name   string
+	expire time.Time
+}
+
+var channelChainNameCache sync.Map // "userId:chainId" -> channelChainNameCacheEntry
+
+func channelChainNameCacheKey(userId int, chainId string) string {
+	return fmt.Sprintf("%d:%s", userId, chainId)
+}
+
+func cachedUserChannelChainName(userId int, chainId string) (string, bool) {
+	key := channelChainNameCacheKey(userId, chainId)
+	if value, ok := channelChainNameCache.Load(key); ok {
+		entry := value.(channelChainNameCacheEntry)
+		if time.Now().Before(entry.expire) {
+			return entry.name, true
+		}
+	}
+	chain, err := GetUserChannelChain(userId, chainId)
+	if err != nil || chain.Name == "" {
+		return "", false
+	}
+	channelChainNameCache.Store(key, channelChainNameCacheEntry{name: chain.Name, expire: time.Now().Add(channelChainNameCacheTTL)})
+	return chain.Name, true
+}
+
+func invalidateUserChannelChainNameCache(userId int, chainId string) {
+	channelChainNameCache.Delete(channelChainNameCacheKey(userId, chainId))
+}
+
 // CreateUserChannelChain creates a legacy groups-type chain.
 func CreateUserChannelChain(userId int, name string, groups []string) (*UserChannelChain, error) {
 	return CreateUserChannelChainWithConfig(userId, name, UserChannelChainTypeGroups, groups, nil)
@@ -336,7 +373,11 @@ func UpdateUserChannelChainWithConfig(userId int, chainId string, name string, c
 			return err
 		}
 	}
-	return DB.Save(&chain).Error
+	err = DB.Save(&chain).Error
+	if err == nil {
+		invalidateUserChannelChainNameCache(userId, chainId)
+	}
+	return err
 }
 
 // DeleteUserChannelChain removes a chain and resets bound tokens to the user
@@ -347,6 +388,7 @@ func DeleteUserChannelChain(userId int, chainId string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	invalidateUserChannelChainNameCache(userId, chainId)
 	chainGroup := "chain:" + chainId
 	var tokens []Token
 	if err := DB.Where("user_id = ? and "+commonGroupCol+" = ?", userId, chainGroup).Find(&tokens).Error; err != nil {

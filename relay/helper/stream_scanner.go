@@ -40,10 +40,36 @@ func getScannerBufferSize() int {
 	return DefaultMaxScannerBufferSize
 }
 
-func NewStreamScanner(reader io.Reader) *bufio.Scanner {
+// streamScannerBufferPool reuses the initial SSE scan buffer, which would
+// otherwise be allocated (64KB) for every streaming request.
+var streamScannerBufferPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, InitialScannerBufferSize)
+		return &buf
+	},
+}
+
+// StreamScanner wraps bufio.Scanner so the pooled buffer can be returned after
+// the scan loop ends. Callers must call Release when done.
+type StreamScanner struct {
+	*bufio.Scanner
+	buf *[]byte
+}
+
+func (s *StreamScanner) Release() {
+	if s == nil || s.buf == nil {
+		return
+	}
+	buf := s.buf
+	s.buf = nil
+	streamScannerBufferPool.Put(buf)
+}
+
+func NewStreamScanner(reader io.Reader) *StreamScanner {
+	bufPtr := streamScannerBufferPool.Get().(*[]byte)
 	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, InitialScannerBufferSize), getScannerBufferSize())
-	return scanner
+	scanner.Buffer(*bufPtr, getScannerBufferSize())
+	return &StreamScanner{Scanner: scanner, buf: bufPtr}
 }
 
 func copyCodexSSEHeaders(c *gin.Context, resp *http.Response) {
@@ -71,7 +97,16 @@ func ExtendWriteDeadline(c *gin.Context) {
 	if c == nil || c.Writer == nil {
 		return
 	}
-	_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now().Add(streamWriteTimeout))
+	controller, ok := c.Get("response_controller")
+	if !ok {
+		rc := http.NewResponseController(c.Writer)
+		c.Set("response_controller", rc)
+		_ = rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
+		return
+	}
+	if rc, ok := controller.(*http.ResponseController); ok {
+		_ = rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
+	}
 }
 
 func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, dataHandler func(data string, sr *StreamResult)) {
@@ -139,6 +174,8 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	}
 	// Ensure gin.Context is not returned to Gin's pool while any stream goroutine can still use it.
 	defer cleanup()
+	// Runs after cleanup (which waits for the scanner goroutine) has finished.
+	defer scanner.Release()
 
 	scanner.Split(bufio.ScanLines)
 	copyCodexSSEHeaders(c, resp)

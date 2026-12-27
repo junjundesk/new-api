@@ -2,16 +2,21 @@ package model
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/types"
 
+	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 
 	"gorm.io/gorm"
@@ -113,16 +118,196 @@ func resolveLogGroupName(userId int, group string) string {
 	if !ok {
 		return group
 	}
-	chain, err := GetUserChannelChain(userId, chainId)
-	if err != nil || chain.Name == "" {
+	if name, ok := cachedUserChannelChainName(userId, chainId); ok {
+		return name
+	}
+	return group
+}
+
+// resolveLogGroupNameFromContext prefers the chain snapshot already loaded for
+// this request so the consume-log path does not query the chain table again.
+func resolveLogGroupNameFromContext(c *gin.Context, userId int, group string) string {
+	chainId, ok := ParseUserChannelChain(group)
+	if !ok {
 		return group
 	}
-	return chain.Name
+	if c != nil {
+		if chain, ok := common.GetContextKeyType[*UserChannelChain](c, constant.ContextKeyChannelChainDefinition); ok && chain != nil && chain.ChainId == chainId && chain.Name != "" {
+			return chain.Name
+		}
+	}
+	return resolveLogGroupName(userId, group)
+}
+
+const (
+	logWriteQueueSize   = 8192
+	logWriteBatchSize   = 200
+	logWriteFlushPeriod = 100 * time.Millisecond
+)
+
+// logWriteRequest carries either a log to persist or a flush barrier that is
+// acknowledged after every previously queued log has been written.
+type logWriteRequest struct {
+	log   *Log
+	db    *gorm.DB
+	flush chan struct{}
+}
+
+var (
+	logWriteQueue   = make(chan logWriteRequest, logWriteQueueSize)
+	logWriterOnce   sync.Once
+	logWriterActive atomic.Bool
+)
+
+func startLogWriter() {
+	logWriterOnce.Do(func() {
+		logWriterActive.Store(true)
+		gopool.Go(logWriteLoop)
+	})
+}
+
+func logWriteLoop() {
+	batch := make([]*Log, 0, logWriteBatchSize)
+	var batchDB *gorm.DB
+	ticker := time.NewTicker(logWriteFlushPeriod)
+	defer ticker.Stop()
+	flushBatch := func() {
+		if len(batch) == 0 {
+			return
+		}
+		writeLogBatch(batchDB, batch)
+		batch = batch[:0]
+		batchDB = nil
+	}
+	appendLog := func(req logWriteRequest) {
+		if req.log == nil {
+			return
+		}
+		// The log database can change between tests; never write a batch to a
+		// different database than the one that accepted it.
+		if batchDB != nil && req.db != nil && req.db != batchDB {
+			flushBatch()
+		}
+		if batchDB == nil {
+			batchDB = req.db
+		}
+		batch = append(batch, req.log)
+		if len(batch) >= logWriteBatchSize {
+			flushBatch()
+		}
+	}
+	for {
+		select {
+		case req := <-logWriteQueue:
+			appendLog(req)
+			if req.flush != nil {
+				pending := []chan struct{}{req.flush}
+			drain:
+				for {
+					select {
+					case next := <-logWriteQueue:
+						appendLog(next)
+						if next.flush != nil {
+							pending = append(pending, next.flush)
+						}
+					default:
+						break drain
+					}
+				}
+				flushBatch()
+				for _, ch := range pending {
+					close(ch)
+				}
+			}
+		case <-ticker.C:
+			flushBatch()
+		}
+	}
+}
+
+func writeLogBatch(db *gorm.DB, batch []*Log) {
+	if db == nil {
+		db = LOG_DB
+	}
+	if db == nil {
+		return
+	}
+	for _, log := range batch {
+		ensureLogRequestId(log)
+	}
+	if err := db.CreateInBatches(batch, len(batch)).Error; err != nil {
+		common.SysLog("failed to batch insert logs: " + err.Error())
+		for _, log := range batch {
+			if err := db.Create(log).Error; err != nil {
+				common.SysLog("failed to record log: " + err.Error())
+			}
+		}
+	}
+}
+
+// FlushPendingLogs waits until every log queued before the call is persisted.
+// Read paths and shutdown call it so batching never hides a just-written log.
+func FlushPendingLogs() {
+	if !logWriterActive.Load() {
+		return
+	}
+	done := make(chan struct{})
+	logWriteQueue <- logWriteRequest{flush: done}
+	<-done
+}
+
+var logTypePtr = reflect.TypeOf(&Log{})
+var logFlushHooks sync.Map // *gorm.DB -> struct{}
+
+// ensureLogFlushHook makes any read of the logs table wait for queued writes.
+// Queries on other tables keep running while logs are still batched, and
+// queries inside a transaction are skipped to avoid waiting on that
+// transaction's own connection.
+func ensureLogFlushHook() {
+	if LOG_DB == nil {
+		return
+	}
+	if _, ok := logFlushHooks.Load(LOG_DB); ok {
+		return
+	}
+	logFlushHooks.Store(LOG_DB, struct{}{})
+	flush := func(tx *gorm.DB) {
+		if tx == nil || tx.Statement == nil {
+			return
+		}
+		if _, inTx := tx.Statement.ConnPool.(*sql.Tx); inTx {
+			return
+		}
+		table := tx.Statement.Table
+		isLogsQuery := table == "logs"
+		if !isLogsQuery && tx.Statement.Model != nil {
+			t := reflect.TypeOf(tx.Statement.Model)
+			isLogsQuery = t == logTypePtr || (t.Kind() == reflect.Slice && t.Elem() == logTypePtr)
+		}
+		if !isLogsQuery && tx.Statement.Dest != nil {
+			t := reflect.TypeOf(tx.Statement.Dest)
+			isLogsQuery = t == logTypePtr || (t.Kind() == reflect.Slice && t.Elem() == logTypePtr) || (t.Kind() == reflect.Ptr && t.Elem() == logTypePtr)
+		}
+		if !isLogsQuery {
+			return
+		}
+		FlushPendingLogs()
+	}
+	LOG_DB.Callback().Query().Before("gorm:query").Register("newapi:flush_pending_logs", flush)
+	LOG_DB.Callback().Row().Before("gorm:row").Register("newapi:flush_pending_logs_row", flush)
 }
 
 func createLog(log *Log) error {
 	ensureLogRequestId(log)
-	return LOG_DB.Create(log).Error
+	startLogWriter()
+	ensureLogFlushHook()
+	select {
+	case logWriteQueue <- logWriteRequest{log: log, db: LOG_DB}:
+		return nil
+	default:
+		// Queue is full: fall back to a synchronous write so logs are never lost.
+		return LOG_DB.Create(log).Error
+	}
 }
 
 // recordIpLogEnabled reports whether the user opted into IP logging. Auth
@@ -214,6 +399,7 @@ func applyUserVisibleLogFilter(tx *gorm.DB) *gorm.DB {
 }
 
 func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
+	FlushPendingLogs()
 	order := "id desc"
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("")
@@ -413,7 +599,7 @@ func RecordErrorLog(c *gin.Context, params RecordErrorLogParams) {
 		UseTime:          params.UseTimeSeconds,
 		IsStream:         params.IsStream,
 		AdminOnly:        params.AdminOnly,
-		Group:            resolveLogGroupName(params.UserId, params.Group),
+		Group:            resolveLogGroupNameFromContext(c, params.UserId, params.Group),
 		Ip: func() string {
 			if needRecordIp {
 				return requestIP
@@ -462,7 +648,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	params.Other = attachRequestIPForAdmin(params.Other, requestIP, common.RequestCDNIPCandidates(c))
 	common.AttachRequestSourceToOther(params.Other, c.Request)
 	otherStr := common.MapToJsonStr(params.Other)
-	group := resolveLogGroupName(userId, params.Group)
+	group := resolveLogGroupNameFromContext(c, userId, params.Group)
 	// 判断是否需要记录 IP
 	needRecordIp := recordIpLogEnabled(c, userId)
 	log := &Log{
@@ -645,6 +831,7 @@ func applyLogSourceFilter(tx *gorm.DB, logGroup string, externalKeyID int) *gorm
 }
 
 func GetAllLogs(logType int, logGroup string, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, upstreamRequestId string, externalKeyID int) (logs []*Log, total int64, err error) {
+	FlushPendingLogs()
 	tx := applyLogGroupFilter(applyLogSourceFilter(LOG_DB, logGroup, externalKeyID), logType, logGroup)
 
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", modelName); err != nil {
@@ -750,6 +937,7 @@ func fillLogChannelInfo(logs []*Log) error {
 const logSearchCountLimit = 10000
 
 func GetUserLogs(userId int, logType int, logGroup string, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, startIdx int, num int, group string, requestId string, upstreamRequestId string, includeAdminInfo bool) (logs []*Log, total int64, err error) {
+	FlushPendingLogs()
 	if logGroup == LogGroupExternal {
 		return []*Log{}, 0, nil
 	}
@@ -812,6 +1000,7 @@ type Stat struct {
 }
 
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group, logGroup string, externalKeyID int) (stat Stat, err error) {
+	FlushPendingLogs()
 	tx := applyLogSourceFilter(LOG_DB.Table("logs"), logGroup, externalKeyID).Select("COALESCE(sum(quota), 0) quota")
 
 	// 为rpm和tpm创建单独的查询
@@ -868,6 +1057,7 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 }
 
 func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string) (token int) {
+	FlushPendingLogs()
 	tx := LOG_DB.Table("logs").Select("COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0)")
 	if username != "" {
 		tx = tx.Where("username = ?", username)
@@ -889,6 +1079,7 @@ func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelNa
 }
 
 func CountOldLog(ctx context.Context, targetTimestamp int64) (int64, error) {
+	FlushPendingLogs()
 	var total int64
 	if err := LOG_DB.WithContext(ctx).Model(&Log{}).Where("created_at < ?", targetTimestamp).Count(&total).Error; err != nil {
 		return 0, err
@@ -897,6 +1088,7 @@ func CountOldLog(ctx context.Context, targetTimestamp int64) (int64, error) {
 }
 
 func DeleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int) (int64, error) {
+	FlushPendingLogs()
 	if limit <= 0 {
 		limit = 100
 	}

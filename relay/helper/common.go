@@ -81,7 +81,7 @@ func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {
 		_ = FlushWriter(c)
 	} else {
 		data := string(jsonData)
-		c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
+		c.Render(-1, common.CustomEvent{Data: "event: " + resp.Type + "\n"})
 		c.Render(-1, common.CustomEvent{Data: "data: " + data})
 		_ = FlushStreamData(c, data)
 	}
@@ -93,8 +93,8 @@ func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) {
 		return
 	}
 
-	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
-	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("data: %s\n", data)})
+	c.Render(-1, common.CustomEvent{Data: "event: " + resp.Type + "\n"})
+	c.Render(-1, common.CustomEvent{Data: "data: " + data + "\n"})
 	_ = FlushStreamData(c, data)
 }
 
@@ -103,8 +103,8 @@ func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data st
 		return fmt.Errorf("request context done: %w", c.Request.Context().Err())
 	}
 
-	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
-	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("data: %s", data)})
+	c.Render(-1, common.CustomEvent{Data: "event: " + resp.Type + "\n"})
+	c.Render(-1, common.CustomEvent{Data: "data: " + data})
 	return FlushStreamData(c, data)
 }
 

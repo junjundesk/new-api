@@ -17,6 +17,7 @@ const (
 	BatchUpdateTypeUsedQuota
 	BatchUpdateTypeChannelUsedQuota
 	BatchUpdateTypeRequestCount
+	BatchUpdateTypeActivityGrantTokenUsage
 	BatchUpdateTypeCount // if you add a new type, you need to add a new map and a new lock
 )
 
@@ -88,6 +89,10 @@ func batchUpdate() {
 				}
 			case BatchUpdateTypeChannelUsedQuota:
 				updateChannelUsedQuota(key, value)
+			case BatchUpdateTypeActivityGrantTokenUsage:
+				if err := AddActivityGrantTokenUsage(key, int64(value)); err != nil {
+					common.SysLog("failed to batch update activity grant token usage: " + err.Error())
+				}
 			}
 		}
 	}
