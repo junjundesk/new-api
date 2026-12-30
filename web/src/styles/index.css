@@ -29,6 +29,10 @@ For commercial licensing, please contact support@quantumnous.com
 
 @import './theme.css';
 @import './theme-presets.css';
+/* Apple-inspired design language for the unauthenticated marketing surface.
+ * Scoped to `.marketing-surface` so the authenticated console keeps its own
+ * density; see the header comment in ./marketing.css for the rationale. */
+@import './marketing.css';
 
 /* Shiki dual themes: token colors follow dark theme (pre background stays `bg-background` on the block) */
 @layer components {

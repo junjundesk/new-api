@@ -16,8 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useRef, useEffect, useCallback } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { cn } from '@/lib/utils'
 
 interface CounterProps {
   end: number
@@ -94,7 +96,12 @@ interface StatItem {
   decimals?: number
 }
 
-export function Stats(_props: StatsProps) {
+/**
+ * Marketing stats band — the tinted gray section that separates hero from
+ * features. Numbers are display-scale with negative tracking; labels stay
+ * quiet and short so the row reads at a glance.
+ */
+export function Stats(props: StatsProps) {
   const { t } = useTranslation()
 
   const stats: StatItem[] = [
@@ -105,18 +112,18 @@ export function Stats(_props: StatsProps) {
   ]
 
   return (
-    <div className='border-border/40 bg-muted/10 relative z-10 border-y'>
-      <div className='mx-auto max-w-6xl px-6 py-10 md:py-12'>
-        <div className='grid grid-cols-2 gap-8 md:grid-cols-4 md:gap-12'>
+    <div className={cn('marketing-band border-t border-b', props.className)}>
+      <div className='marketing-shell py-14 md:py-16'>
+        <div className='grid grid-cols-2 gap-x-6 gap-y-10 md:grid-cols-4 md:gap-12'>
           {stats.map((s) => (
             <div
               key={s.label}
               className='flex flex-col items-center text-center'
             >
-              <span className='text-2xl font-bold tracking-tight md:text-3xl'>
+              <span className='text-[clamp(30px,5vw,44px)] leading-none font-semibold tracking-[-0.03em]'>
                 <Counter end={s.end} suffix={s.suffix} decimals={s.decimals} />
               </span>
-              <span className='text-muted-foreground mt-1.5 text-xs'>
+              <span className='text-muted-foreground mt-2.5 text-[13px] leading-snug'>
                 {s.label}
               </span>
             </div>

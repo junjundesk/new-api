@@ -21,6 +21,14 @@ For commercial licensing, please contact support@quantumnous.com
  */
 
 /**
+ * Class name that opts a subtree into the Apple-inspired marketing design
+ * language defined in `src/styles/marketing.css`. Applied by `PublicLayout`,
+ * so every unauthenticated page inherits it without repeating the token
+ * plumbing. The authenticated console never sets it.
+ */
+export const MARKETING_SURFACE_CLASS = 'marketing-surface'
+
+/**
  * Animation variants for mobile drawer
  */
 export const MOBILE_DRAWER_ANIMATION = {

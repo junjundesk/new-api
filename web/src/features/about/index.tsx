@@ -32,14 +32,19 @@ function EmptyAboutState() {
   const currentYear = new Date().getFullYear()
 
   return (
-    <div className='flex min-h-[60vh] items-center justify-center p-8'>
-      <div className='max-w-2xl space-y-6 text-center'>
+    <div className='flex min-h-[60vh] items-center justify-center px-6 py-12'>
+      <div className='max-w-xl space-y-6 text-center'>
         <div className='flex justify-center'>
-          <Construction className='text-muted-foreground h-24 w-24' />
+          <Construction
+            className='text-muted-foreground/50 size-16'
+            strokeWidth={1.25}
+          />
         </div>
         <div className='space-y-2'>
-          <h2 className='text-2xl font-bold'>{t('No About Content Set')}</h2>
-          <p className='text-muted-foreground'>
+          <h2 className='text-[26px] font-semibold tracking-[-0.025em]'>
+            {t('No About Content Set')}
+          </h2>
+          <p className='text-muted-foreground text-[15px] leading-relaxed'>
             {t(
               'The administrator has not configured any about content yet. You can set it in the settings page, supporting HTML or URL.'
             )}

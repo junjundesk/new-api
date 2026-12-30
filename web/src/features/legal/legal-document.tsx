@@ -127,15 +127,15 @@ export function LegalDocument({
       {contentIsHtml ? (
         <RichContent mode='html' htmlVariant='isolated' content={rawContent} />
       ) : (
-        <div className='mx-auto max-w-4xl space-y-6 py-12'>
-          <div className='space-y-2'>
-            <h1 className='text-3xl font-semibold tracking-tight'>{title}</h1>
-          </div>
+        <div className='mx-auto max-w-3xl space-y-8 px-6 py-16 md:py-20'>
+          <h1 className='text-[clamp(28px,4vw,38px)] leading-[1.15] font-semibold tracking-[-0.028em]'>
+            {title}
+          </h1>
 
           <RichContent
             mode='markdown'
             content={rawContent}
-            className='prose-neutral dark:prose-invert max-w-none'
+            className='prose-neutral dark:prose-invert prose-sm sm:prose-base max-w-none'
           />
         </div>
       )}

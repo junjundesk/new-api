@@ -40,31 +40,26 @@ const ACCENT_CLASSES: Record<
   AccentTone,
   {
     activeText: string
-    activeBorder: string
     badge: string
   }
 > = {
   emerald: {
     activeText: 'text-emerald-600 dark:text-emerald-400',
-    activeBorder: 'border-emerald-500 dark:border-emerald-400',
     badge:
       'bg-emerald-500/10 text-emerald-600 dark:bg-emerald-400/10 dark:text-emerald-400',
   },
   amber: {
     activeText: 'text-amber-600 dark:text-amber-400',
-    activeBorder: 'border-amber-500 dark:border-amber-400',
     badge:
       'bg-amber-500/10 text-amber-600 dark:bg-amber-400/10 dark:text-amber-400',
   },
   blue: {
     activeText: 'text-blue-600 dark:text-blue-400',
-    activeBorder: 'border-blue-500 dark:border-blue-400',
     badge:
       'bg-blue-500/10 text-blue-600 dark:bg-blue-400/10 dark:text-blue-400',
   },
   violet: {
     activeText: 'text-violet-600 dark:text-violet-400',
-    activeBorder: 'border-violet-500 dark:border-violet-400',
     badge:
       'bg-violet-500/10 text-violet-600 dark:bg-violet-400/10 dark:text-violet-400',
   },
@@ -207,55 +202,69 @@ export function HeroTerminalDemo(props: HeroTerminalDemoProps) {
   const accent = ACCENT_CLASSES[demo.accent]
 
   return (
-    <div className={cn('mx-auto w-full max-w-2xl', props.className)}>
-      <div
-        className={cn(
-          'overflow-hidden rounded-2xl border backdrop-blur-sm',
-          'border-border/60 bg-white/95 shadow-[0_20px_50px_-25px_rgba(15,23,42,0.18)]',
-          'dark:border-white/[0.06] dark:bg-[#0b0f17]/95 dark:shadow-[0_20px_60px_-25px_rgba(0,0,0,0.7)]'
-        )}
-      >
-        {/* Tab strip */}
-        <div
-          className={cn(
-            'flex items-center gap-1 border-b px-2 sm:gap-1.5 sm:px-3',
-            'border-border/50 dark:border-white/[0.05]'
-          )}
-        >
-          {API_DEMOS.map((item, index) => {
-            const tone = ACCENT_CLASSES[item.accent]
-            const isActive = index === activeIndex
-            return (
-              <button
-                key={item.id}
-                type='button'
-                onClick={() => handleSelect(index)}
-                className={cn(
-                  'relative -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-2.5 text-[11px] font-medium tracking-wide transition-colors sm:px-3 sm:text-xs',
-                  isActive
-                    ? `${tone.activeBorder} ${tone.activeText}`
-                    : 'text-foreground/40 hover:text-foreground/70 border-transparent'
-                )}
-              >
-                {item.label}
-              </button>
-            )
-          })}
-          <div className='ml-auto flex items-center gap-2 pr-2 sm:pr-3'>
-            <span className='inline-block size-1.5 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.45)]' />
-            <span className='text-foreground/40 font-mono text-[10px] tracking-wider uppercase'>
+    <div
+      className={cn(
+        // The marketing surface tracks the display face slightly tight. Code
+        // must not inherit that; a direct declaration on this element also
+        // beats an inherited value regardless of layer order.
+        '[letter-spacing:0] mx-auto w-full max-w-3xl',
+        props.className
+      )}
+      data-slot='hero-terminal-demo'
+    >
+      <div className='marketing-window text-left'>
+        {/* Window chrome — traffic lights ahead of the endpoint tabs, the row
+            order macOS itself uses. */}
+        <div className='marketing-window-bar'>
+          <span aria-hidden className='flex items-center gap-2 pr-1'>
+            <span className='size-[11px] rounded-full bg-[#ff5f57]' />
+            <span className='size-[11px] rounded-full bg-[#febc2e]' />
+            <span className='size-[11px] rounded-full bg-[#28c840]' />
+          </span>
+
+          <div
+            role='tablist'
+            aria-label='API demo'
+            className='ml-2 flex items-center gap-0.5'
+          >
+            {API_DEMOS.map((item, index) => {
+              const tone = ACCENT_CLASSES[item.accent]
+              const isActive = index === activeIndex
+              return (
+                <button
+                  key={item.id}
+                  type='button'
+                  role='tab'
+                  aria-selected={isActive}
+                  onClick={() => handleSelect(index)}
+                  className={cn(
+                    'flex items-center gap-1.5 rounded-[var(--marketing-radius-sm)] px-2.5 py-1.5 text-[11px] font-medium transition-colors sm:px-3 sm:text-xs',
+                    isActive
+                      ? cn(
+                          'border-[var(--marketing-hairline)] bg-[var(--marketing-canvas)] border',
+                          tone.activeText
+                        )
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {item.label}
+                </button>
+              )
+            })}
+          </div>
+
+          <div className='ml-auto flex items-center gap-2 pr-1'>
+            <span className='bg-success relative inline-flex size-1.5 rounded-full'>
+              <span className='bg-success absolute inset-0 animate-ping rounded-full opacity-60' />
+            </span>
+            <span className='text-muted-foreground font-mono text-[10px] tracking-wider uppercase'>
               200 ok
             </span>
           </div>
         </div>
 
         {/* Endpoint row */}
-        <div
-          className={cn(
-            'flex items-center gap-2.5 border-b px-5 py-3',
-            'border-border/40 dark:border-white/[0.04]'
-          )}
-        >
+        <div className='flex items-center gap-2.5 border-b border-[var(--marketing-hairline)] px-5 py-3'>
           <span
             className={cn(
               'rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider',
@@ -284,12 +293,7 @@ export function HeroTerminalDemo(props: HeroTerminalDemoProps) {
         </div>
 
         {/* Footer metrics */}
-        <div
-          className={cn(
-            'flex items-center justify-between border-t px-5 py-2.5',
-            'border-border/40 bg-muted/30 dark:border-white/[0.05] dark:bg-white/[0.02]'
-          )}
-        >
+        <div className='flex items-center justify-between border-t border-[var(--marketing-hairline)] bg-[var(--marketing-canvas-alt)] px-5 py-2.5'>
           <div className='text-foreground/40 flex items-center gap-3 text-[10px] tabular-nums'>
             <span className='flex items-center gap-1'>
               <span className='font-mono'>{demo.latency}</span>
@@ -360,12 +364,7 @@ function ResponseBlock(props: { demo: ApiDemoConfig; transitioning: boolean }) {
   const { demo, transitioning } = props
 
   return (
-    <div
-      className={cn(
-        'relative border-t px-5 py-4',
-        'border-border/40 bg-muted/20 dark:border-white/[0.05] dark:bg-white/[0.015]'
-      )}
-    >
+    <div className='relative border-t border-[var(--marketing-hairline)] bg-[var(--marketing-canvas)] px-5 py-4'>
       <SectionLabel>Response</SectionLabel>
       <div
         className={cn(
@@ -503,37 +502,33 @@ function CodeLine(props: { children: ReactNode; indent?: number }) {
   )
 }
 
+/*
+ * Syntax colors ride the chart palette rather than literal Tailwind hues, so
+ * the demo recolors with the active theme preset instead of fighting it. A
+ * marketing code block should look like part of the page, not like a
+ * VS Code screenshot pasted onto it.
+ */
 function Command(props: { children: ReactNode }) {
   return (
-    <span className='font-medium text-emerald-600 dark:text-emerald-400'>
-      {props.children}
-    </span>
+    <span className='font-medium text-[var(--chart-5)]'>{props.children}</span>
   )
 }
 
 function Flag(props: { children: ReactNode }) {
-  return (
-    <span className='text-blue-600 dark:text-blue-400'>{props.children}</span>
-  )
+  return <span className='text-[var(--chart-3)]'>{props.children}</span>
 }
 
 function Key(props: { children: ReactNode }) {
-  return (
-    <span className='text-sky-700 dark:text-sky-300'>{props.children}</span>
-  )
+  return <span className='text-[var(--chart-2)]'>{props.children}</span>
 }
 
 function StringText(props: { children: ReactNode }) {
-  return (
-    <span className='text-amber-700 dark:text-amber-300'>{props.children}</span>
-  )
+  return <span className='text-[var(--chart-4)]'>{props.children}</span>
 }
 
 function NumberText(props: { children: ReactNode }) {
   return (
-    <span className='font-medium text-violet-600 dark:text-violet-300'>
-      {props.children}
-    </span>
+    <span className='font-medium text-[var(--chart-1)]'>{props.children}</span>
   )
 }
 

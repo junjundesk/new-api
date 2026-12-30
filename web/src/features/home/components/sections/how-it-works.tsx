@@ -50,35 +50,33 @@ export function HowItWorks() {
   ]
 
   return (
-    <section className='border-border/40 relative z-10 border-t px-6 py-24 md:py-32'>
-      <div className='mx-auto max-w-6xl'>
-        <AnimateInView className='mb-16 text-center md:mb-20'>
-          <p className='text-muted-foreground mb-3 text-xs font-medium tracking-widest uppercase'>
-            {t('How It Works')}
-          </p>
-          <h2 className='text-2xl font-bold tracking-tight md:text-3xl'>
+    <section className='marketing-band relative z-10 border-t px-6 py-24 md:py-32'>
+      <div className='marketing-shell'>
+        <AnimateInView className='mb-14 text-center md:mb-16'>
+          <p className='marketing-eyebrow'>{t('How It Works')}</p>
+          <h2 className='marketing-h2 mt-3'>
             {t('Three steps to get started')}
           </h2>
         </AnimateInView>
 
-        <div className='grid gap-8 md:grid-cols-3 md:gap-12'>
+        <div className='grid gap-4 md:grid-cols-3'>
           {steps.map((step, i) => (
             <AnimateInView
               key={step.num}
               delay={i * 150}
               animation='fade-up'
-              className='relative flex flex-col items-center text-center'
+              className='marketing-card relative flex flex-col items-center px-6 py-10 text-center'
             >
-              <div className='relative mb-6'>
-                <div className='text-muted-foreground border-border/50 bg-muted/30 flex size-16 items-center justify-center rounded-2xl border transition-colors'>
-                  {step.icon}
-                </div>
-                <div className='bg-foreground text-background absolute -top-2 -right-2 flex size-6 items-center justify-center rounded-full text-xs font-bold'>
-                  {step.num}
-                </div>
+              <div className='text-muted-foreground flex size-14 items-center justify-center rounded-[var(--marketing-radius)] border border-[var(--marketing-hairline)] bg-[var(--marketing-canvas)]'>
+                {step.icon}
               </div>
-              <h3 className='mb-2 text-base font-semibold'>{step.title}</h3>
-              <p className='text-muted-foreground max-w-[240px] text-sm leading-relaxed'>
+              <span className='text-muted-foreground mt-5 font-mono text-[11px] tracking-[0.14em] tabular-nums'>
+                {`0${step.num}`}
+              </span>
+              <h3 className='mt-1.5 text-lg font-semibold tracking-[-0.02em]'>
+                {step.title}
+              </h3>
+              <p className='text-muted-foreground mt-2 max-w-[260px] text-sm leading-relaxed'>
                 {step.desc}
               </p>
             </AnimateInView>

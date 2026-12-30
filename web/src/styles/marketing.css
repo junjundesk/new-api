@@ -1,0 +1,362 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+/*
+ * Marketing surface — the Apple-inspired design language for the unauthenticated
+ * pages (home, pricing, rankings, about, legal, setup, auth).
+ *
+ * WHY A SEPARATE LAYER INSTEAD OF A `data-theme-preset`
+ * ----------------------------------------------------------------------------
+ * The preset system in ./theme-presets.css only publishes *colors*; geometry
+ * (radius, type scale, elevation, blur) is not derivable from a preset, and
+ * presets are a per-user preference that must keep working. Apple is a
+ * structural language, not a palette, so it lives here and is scoped to
+ * `.marketing-surface`.
+ *
+ * COEXISTENCE WITH THE USER'S PRESET
+ * ----------------------------------------------------------------------------
+ * Every token below is defined with a fallback to an existing semantic token:
+ *
+ *   --marketing-accent: var(--marketing-accent-override, var(--primary));
+ *
+ * So the default rendering is the Apple *form* (geometry, type, spacing,
+ * materials) wearing the site's own colors, and an operator who wants the
+ * literal Apple look sets `--marketing-accent-override: #0071e3` in the
+ * HTML-head customization snippet without a code change. Removing the
+ * `marketing-surface` class reverts a page to the generic theme.
+ *
+ * The authenticated console is deliberately NOT part of this layer: channels,
+ * usage-logs and system-settings are high-density data surfaces, and
+ * Apple's generous whitespace would make them measurably worse to operate.
+ */
+
+/* ── Tokens ───────────────────────────────────────────────────────────── */
+.marketing-surface {
+  /* Typography — Apple ships SF Pro, which cannot be redistributed. The
+   * native font properties resolve to the real thing on Apple hardware and
+   * degrade to a neutral grotesque elsewhere, which is the same stack
+   * apple.com itself relies on. CJK falls through to PingFang / Microsoft
+   * YaHei so Chinese copy stays crisp. */
+  --marketing-font-display:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text',
+    'Segoe UI Variable Display', 'Segoe UI', 'Helvetica Neue', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+
+  /* Geometry. Independent of --radius on purpose: the Radius axis is a user
+   * preference, and a marketing hero needs a fixed display radius to keep its
+   * proportions at every axis setting. */
+  --marketing-radius: var(--marketing-radius-override, 18px);
+  --marketing-radius-sm: calc(var(--marketing-radius) * 0.62);
+  --marketing-radius-pill: 999px;
+
+  /* Surfaces — the neutral gray ladder instead of a pure-white page, so
+   * sections alternate canvas / tinted band like apple.com. */
+  --marketing-canvas: var(--marketing-canvas-override, var(--background));
+  --marketing-canvas-alt: var(
+    --marketing-canvas-alt-override,
+    color-mix(in oklab, var(--foreground) 4%, var(--background))
+  );
+  --marketing-elevated: var(--card);
+  --marketing-ink: var(--foreground);
+  --marketing-ink-2: var(
+    --marketing-ink-2-override,
+    color-mix(in oklab, var(--foreground) 62%, var(--background))
+  );
+  --marketing-hairline: var(
+    --marketing-hairline-override,
+    color-mix(in oklab, var(--border) 70%, transparent)
+  );
+
+  /* Accent. */
+  --marketing-accent: var(--marketing-accent-override, var(--primary));
+  --marketing-accent-soft: color-mix(
+    in oklab,
+    var(--marketing-accent) 9%,
+    var(--marketing-canvas)
+  );
+  --marketing-accent-ink: color-mix(
+    in oklab,
+    var(--marketing-accent) 78%,
+    var(--foreground)
+  );
+
+  /* Elevation — soft and wide. Apple shadows read as ambient light, never as
+   * hard 1px edges. */
+  --marketing-shadow-card:
+    0 1px 2px rgb(0 0 0 / 0.03), 0 12px 32px -20px rgb(0 0 0 / 0.12);
+  --marketing-shadow-float: 0 24px 64px -28px rgb(0 0 0 / 0.22);
+  --marketing-shadow-pill: 0 8px 20px -8px
+    color-mix(in oklab, var(--marketing-accent) 55%, transparent);
+
+  /* Frosted materials. */
+  --marketing-nav-bg: color-mix(
+    in oklab,
+    var(--marketing-canvas) 72%,
+    transparent
+  );
+  --marketing-blur: saturate(180%) blur(20px);
+
+  /* Hero ambience hue trio, overridable as a trio. */
+  --marketing-hero-hue-a: var(--marketing-accent);
+  --marketing-hero-hue-b: var(--chart-2, var(--marketing-accent));
+  --marketing-hero-hue-c: var(--chart-3, var(--marketing-accent));
+
+  font-family: var(--marketing-font-display);
+  color: var(--marketing-ink);
+  background-color: var(--marketing-canvas);
+  letter-spacing: -0.01em;
+  text-rendering: optimizeLegibility;
+}
+
+/* Apple ships a pure-black dark mode with a lifted card ladder, which is a
+ * deliberate brand choice rather than a `--background` derivation. */
+.dark .marketing-surface {
+  --marketing-canvas: var(--marketing-canvas-override, rgb(0 0 0));
+  --marketing-canvas-alt: var(--marketing-canvas-alt-override, rgb(28 28 30));
+  --marketing-elevated: rgb(22 22 24);
+  --marketing-hairline: var(
+    --marketing-hairline-override,
+    rgb(255 255 255 / 12%)
+  );
+  --marketing-shadow-card:
+    0 1px 2px rgb(0 0 0 / 0.5), 0 12px 32px -20px rgb(0 0 0 / 0.7);
+  --marketing-shadow-float: 0 24px 64px -28px rgb(0 0 0 / 0.9);
+}
+
+/* ── Layout primitives ────────────────────────────────────────────────── */
+.marketing-shell {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 1120px;
+  padding-inline: 24px;
+}
+
+.marketing-band {
+  background-color: var(--marketing-canvas-alt);
+}
+
+/* ── Display typography ───────────────────────────────────────────────── */
+.marketing-eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--marketing-accent);
+}
+
+.marketing-h1 {
+  font-size: clamp(40px, 7vw, 72px);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.marketing-h2 {
+  font-size: clamp(30px, 5vw, 44px);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.028em;
+  text-wrap: balance;
+}
+
+.marketing-h3 {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.marketing-lede {
+  font-size: clamp(17px, 2.2vw, 21px);
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+  color: var(--marketing-ink-2);
+  text-wrap: pretty;
+}
+
+.marketing-body {
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.55;
+  color: var(--marketing-ink-2);
+  text-wrap: pretty;
+}
+
+/* Two-stop display gradient that stays legible in both appearances. */
+.marketing-gradient-text {
+  background-image: linear-gradient(
+    90deg,
+    var(--marketing-hero-hue-a),
+    var(--marketing-hero-hue-b) 55%,
+    var(--marketing-hero-hue-c)
+  );
+  background-clip: text;
+  color: transparent;
+}
+
+/* ── Surfaces ─────────────────────────────────────────────────────────── */
+.marketing-card {
+  border-radius: var(--marketing-radius);
+  border: 1px solid var(--marketing-hairline);
+  background-color: var(--marketing-elevated);
+  box-shadow: var(--marketing-shadow-card);
+}
+
+.marketing-card-interactive {
+  border-radius: var(--marketing-radius);
+  border: 1px solid var(--marketing-hairline);
+  background-color: var(--marketing-elevated);
+  box-shadow: var(--marketing-shadow-card);
+  transition:
+    transform 400ms cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow 400ms cubic-bezier(0.4, 0, 0.2, 1),
+    border-color 300ms ease;
+
+  @media (prefers-reduced-motion: no-preference) {
+    &:hover {
+      transform: translateY(-4px);
+      box-shadow: var(--marketing-shadow-float);
+      border-color: color-mix(in oklab, var(--foreground) 18%, transparent);
+    }
+  }
+}
+
+/* Frosted pill used for badges, chips and the compact nav. */
+.marketing-pill {
+  border-radius: var(--marketing-radius-pill);
+  border: 1px solid var(--marketing-hairline);
+  background-color: var(--marketing-elevated);
+}
+
+/* ── Buttons ──────────────────────────────────────────────────────────── */
+/*
+ * These intentionally sit OUTSIDE @layer utilities: Tailwind emits `@utility`
+ * declarations into the utilities layer in source order relative to its own
+ * generated utilities, which put them *before* `Button`'s own `rounded-lg` /
+ * `h-8` / `text-sm` and let those win. Unlayered rules take priority over every
+ * layer per the cascade, so the display-scale pill is deterministic and needs
+ * no `!important`.
+ *
+ * The pill geometry must not follow the Radius axis either: it is a display
+ * element, and a marketing CTA that turns square when a user changes their
+ * console density preference would break the page's proportions.
+ */
+.marketing-btn {
+  display: inline-flex;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: var(--marketing-radius-pill);
+  border-width: 1px;
+  padding-inline: 24px;
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  transition:
+    background-color 250ms cubic-bezier(0.4, 0, 0.2, 1),
+    transform 250ms cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow 250ms cubic-bezier(0.4, 0, 0.2, 1);
+
+  @media (prefers-reduced-motion: no-preference) {
+    &:hover {
+      transform: translateY(-1px);
+    }
+
+    &:active:not(:disabled) {
+      /* Outspecifies the global `button:not(:disabled):active` press rule in
+       * index.css, which would otherwise shrink the pill sideways — that reads
+       * as a glitch at display scale rather than as press feedback. */
+      transform: translateY(0) scale(1);
+    }
+  }
+}
+
+.marketing-btn-primary {
+  background-color: var(--marketing-accent);
+  color: var(--primary-foreground);
+
+  @media (prefers-reduced-motion: no-preference) {
+    &:hover {
+      background-color: color-mix(in oklab, var(--marketing-accent) 88%, white);
+      box-shadow: var(--marketing-shadow-pill);
+    }
+  }
+}
+
+.marketing-btn-ghost {
+  background-color: transparent;
+  border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
+  color: var(--marketing-accent-ink);
+
+  @media (prefers-reduced-motion: no-preference) {
+    &:hover {
+      background-color: var(--marketing-accent-soft);
+    }
+  }
+}
+
+/* Small variant for header/utility buttons. */
+.marketing-btn-sm {
+  height: 32px;
+  padding-inline: 16px;
+  font-size: 13px;
+}
+
+/* ── Hero ambience ────────────────────────────────────────────────────── */
+.marketing-hero-ambience {
+  background-image:
+    radial-gradient(
+      55% 45% at 22% 18%,
+      color-mix(in oklab, var(--marketing-hero-hue-a) 22%, transparent) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      48% 40% at 80% 14%,
+      color-mix(in oklab, var(--marketing-hero-hue-b) 16%, transparent) 0%,
+      transparent 70%
+    ),
+    radial-gradient(
+      40% 36% at 44% 84%,
+      color-mix(in oklab, var(--marketing-hero-hue-c) 12%, transparent) 0%,
+      transparent 70%
+    );
+  filter: blur(28px);
+}
+
+/* ── Code window ──────────────────────────────────────────────────────── */
+.marketing-window {
+  overflow: hidden;
+  border-radius: calc(var(--marketing-radius) + 2px);
+  border: 1px solid var(--marketing-hairline);
+  background-color: var(--marketing-elevated);
+  box-shadow: var(--marketing-shadow-float);
+}
+
+.marketing-window-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--marketing-hairline);
+  background-color: var(--marketing-canvas-alt);
+  padding: 12px 16px;
+}
