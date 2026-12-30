@@ -36,6 +36,20 @@ func SetApiRouter(router *gin.Engine) {
 		}
 	}
 
+	// Keep backup downloads outside gzip middleware so they match the remote file byte for byte.
+	backup := router.Group("/api/backup", middleware.RouteTag("api"), middleware.GlobalAPIRateLimit(), middleware.RootAuth(), middleware.DisableCache())
+	{
+		backup.GET("/config", controller.GetBackupConfig)
+		backup.PUT("/config", middleware.CriticalRateLimit(), controller.SaveBackupConfig)
+		backup.POST("/test", middleware.CriticalRateLimit(), controller.TestBackupConnection)
+		backup.POST("/run", middleware.CriticalRateLimit(), controller.StartBackup)
+		backup.GET("/status", controller.GetBackupStatus)
+		backup.GET("/files", controller.ListBackups)
+		backup.GET("/files/:name", middleware.CriticalRateLimit(), controller.DownloadBackup)
+		backup.POST("/files/:name/verify", middleware.CriticalRateLimit(), controller.VerifyBackup)
+		backup.DELETE("/files/:name", middleware.CriticalRateLimit(), controller.DeleteBackup)
+	}
+
 	apiRouter := router.Group("/api")
 	apiRouter.Use(middleware.RouteTag("api"))
 	apiRouter.Use(gzip.Gzip(gzip.DefaultCompression))

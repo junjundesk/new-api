@@ -11,6 +11,7 @@ logs
 web/dist
 web/node_modules
 .env
+.webdav-credentials
 one-api
 new-api
 /__debug_bin*

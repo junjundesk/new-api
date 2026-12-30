@@ -14,6 +14,7 @@ import (
 )
 
 const (
+	securityProofScopeBackupDelete  = "backup.delete"
 	secureVerificationMethod2FA     = "2fa"
 	secureVerificationMethodPasskey = "passkey"
 )
@@ -80,7 +81,7 @@ func UniversalVerify(c *gin.Context) {
 
 func isAllowedSecurityProofScope(scope string) bool {
 	switch scope {
-	case securityProofScopeChannelKeyRead, securityProofScopePasskeyRegister, securityProofScopePasskeyDelete:
+	case securityProofScopeChannelKeyRead, securityProofScopePasskeyRegister, securityProofScopePasskeyDelete, securityProofScopeBackupDelete:
 		return true
 	default:
 		return false

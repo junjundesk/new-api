@@ -32,6 +32,10 @@ var auditContentTemplates = map[string]string{
 	"option.update":         "Updated system setting ${key}",
 	"option.group_rename":   "Updated group bindings for ${users} users, ${tokens} API keys and ${channels} channels",
 	"assistant.key_clear":   "Cleared the AI assistant API key",
+	"backup.configure":      "Updated WebDAV backup settings",
+	"backup.start":          "Requested a database backup",
+	"backup.download":       "Downloaded database backup ${name}",
+	"backup.delete":         "Deleted database backup ${name}",
 
 	"user.email_send":     "Sent email ${subject} to ${sent}/${targeted} recipients (failed: ${failed}, skipped: ${skipped})",
 	"user.email_send_all": "Sent email ${subject} to all users (targeted: ${targeted}, skipped: ${skipped})",

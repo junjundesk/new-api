@@ -22,6 +22,7 @@ const (
 	SystemTaskTypeMidjourneyPoll = "midjourney_poll"
 	SystemTaskTypeAsyncTaskPoll  = "async_task_poll"
 	SystemTaskTypeLogMigration   = "log_migration"
+	SystemTaskTypeDatabaseBackup = "database_backup"
 )
 
 var ErrSystemTaskLockLost = errors.New("system task lock lost")
