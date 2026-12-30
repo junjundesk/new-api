@@ -38,6 +38,7 @@ export type BackupConfig = {
   settings: BackupSettings
   has_password: boolean
   needs_resave: boolean
+  restore_unavailable: string
   database: string
   log_database: string
   separate_logs: boolean
@@ -58,7 +59,14 @@ type BackupTask = SystemTask<
   { file: BackupFile; warning?: string }
 >
 
+type RestoreTask = SystemTask<
+  { name: string; operator_id: number },
+  { progress: number },
+  { safety_copy: string; name: string; version: string }
+>
+
 export type BackupStatus = {
+  restore?: RestoreTask
   latest: BackupTask | null
   next_run_at: number
   last_success_at: number
@@ -76,7 +84,7 @@ export const backupKeys = {
 async function request<T>(
   method: string,
   path: string,
-  data?: BackupSettings & { password: string },
+  data?: (BackupSettings & { password: string }) | { confirm: string },
   proof?: string
 ): Promise<T> {
   const res = await api
@@ -113,6 +121,13 @@ export const backupApi = {
     request<null>('POST', 'test', data),
   verify: (file: BackupFile) =>
     request<null>('POST', `files/${encodeURIComponent(file.name)}/verify`),
+  restore: (file: BackupFile, confirm: string, proof?: string) =>
+    request<RestoreTask>(
+      'POST',
+      `files/${encodeURIComponent(file.name)}/restore`,
+      { confirm },
+      proof
+    ),
   remove: (file: BackupFile, proof?: string) =>
     request<null>(
       'DELETE',

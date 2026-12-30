@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,7 +45,7 @@ func TestBackupAPIRequiresRootAndDoesNotExposePassword(t *testing.T) {
 		r.ServeHTTP(w, req)
 		return w
 	}
-	for _, tc := range [][2]string{{"GET", "config"}, {"PUT", "config"}, {"POST", "test"}, {"POST", "run"}, {"GET", "status"}, {"GET", "files"}, {"GET", "files/name"}, {"POST", "files/name/verify"}, {"DELETE", "files/name"}} {
+	for _, tc := range [][2]string{{"GET", "config"}, {"PUT", "config"}, {"POST", "test"}, {"POST", "run"}, {"GET", "status"}, {"GET", "files"}, {"GET", "files/name"}, {"POST", "files/name/verify"}, {"POST", "files/name/restore"}, {"DELETE", "files/name"}} {
 		w := request(tc[0], tc[1], "admin", "")
 		assert.Equal(t, http.StatusForbidden, w.Code, "%s %s", tc[0], tc[1])
 	}
@@ -68,12 +69,44 @@ func TestBackupAPIRequiresRootAndDoesNotExposePassword(t *testing.T) {
 	w = request("DELETE", "files/name", "root", "")
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Contains(t, w.Body.String(), "SECURITY_PROOF_")
-	// Wait for the asynchronous audit fallback on the rejected deletion.
+	w = request("POST", "files/name/restore", "root", `{"confirm":"RESTORE"}`)
+	require.Equal(t, http.StatusForbidden, w.Code)
+	require.Contains(t, w.Body.String(), "SECURITY_PROOF_")
+	// A valid proof for deletion cannot authorize overwriting the database.
+	var root model.User
+	require.NoError(t, model.DB.Where("username = ?", "root").First(&root).Error)
+	now := common.GetTimestamp()
+	session := &model.UserSession{SID: "backup-restore", UserID: root.Id, Version: 1, UserAuthVersion: 1, Status: model.UserSessionStatusActive, RefreshHash: "test-hash", LoginMethod: "password", LastActiveAt: now, ExpiresAt: now + 600}
+	require.NoError(t, model.CreateUserSession(session))
+	identity := service.AuthIdentity{UserID: root.Id, SessionID: session.SID, SessionVersion: 1, UserAuthVersion: 1}
+	access, _, err := service.IssueAccessToken(identity)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		scope, body, want string
+		status            int
+	}{
+		{"backup.delete", `{"confirm":"RESTORE"}`, "SECURITY_PROOF_SCOPE_MISMATCH", http.StatusForbidden},
+		{"backup.restore", `{"confirm":"yes"}`, "type RESTORE", http.StatusOK},
+	} {
+		proof, _, err := service.IssueSecurityProof(identity, "2fa", []string{tc.scope})
+		require.NoError(t, err)
+		req := httptest.NewRequest("POST", "/api/backup/files/name/restore", strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+access)
+		req.Header.Set("X-Security-Proof", proof)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		assert.Equal(t, tc.status, w.Code)
+		assert.Contains(t, w.Body.String(), tc.want)
+	}
+	active, err := model.GetActiveSystemTask(model.SystemTaskTypeDatabaseRestore)
+	require.NoError(t, err)
+	assert.Nil(t, active)
+	// Wait for the asynchronous audit fallback on rejected writes.
 	require.EventuallyWithT(t, func(check *assert.CollectT) {
 		model.FlushPendingLogs()
 		var logs []model.Log
 		require.NoError(check, model.LOG_DB.Where("type = ?", model.LogTypeManage).Find(&logs).Error)
-		require.Len(check, logs, 3)
+		require.Len(check, logs, 6)
 		for _, entry := range logs {
 			assert.NotContains(check, entry.Other+entry.Content, "test-password")
 		}

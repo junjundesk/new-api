@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -23,6 +24,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
+	"github.com/QuantumNous/new-api/pkg/backup"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay"
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
@@ -53,10 +55,28 @@ func main() {
 	})
 	kitutil.SetSystemErrorLogging(common.SysError)
 
+	initEnvironment()
+	trial, err := beginRestoreStartup()
+	if err != nil {
+		common.FatalLog("SQLite restore recovery: ", err)
+		return
+	}
+	if err := serve(startTime, trial); err != nil {
+		common.SysError("server error: " + err.Error())
+		if trial != nil {
+			// Restart without the trial flag. Recovery runs before SQLite opens.
+			if restartErr := restartApplication(""); restartErr != nil {
+				common.SysError(restartErr.Error())
+			}
+		}
+		common.FatalLog(err)
+	}
+}
+
+func serve(startTime time.Time, trial *backup.SQLiteRestore) error {
 	err := InitResources()
 	if err != nil {
-		common.FatalLog("failed to initialize resources: " + err.Error())
-		return
+		return err
 	}
 
 	common.SysLog("New API " + common.Version + " started")
@@ -69,7 +89,11 @@ func main() {
 
 	kitutil.Debug.Store(common.DebugEnabled)
 
+	closed := false
 	defer func() {
+		if closed {
+			return
+		}
 		err := model.CloseDB()
 		if err != nil {
 			common.FatalLog("failed to close database: " + err.Error())
@@ -118,7 +142,7 @@ func main() {
 	if os.Getenv("CHANNEL_UPDATE_FREQUENCY") != "" {
 		frequency, err := strconv.Atoi(os.Getenv("CHANNEL_UPDATE_FREQUENCY"))
 		if err != nil {
-			common.FatalLog("failed to parse CHANNEL_UPDATE_FREQUENCY: " + err.Error())
+			return fmt.Errorf("failed to parse CHANNEL_UPDATE_FREQUENCY: %w", err)
 		}
 		go controller.AutomaticallyUpdateChannels(frequency)
 	}
@@ -154,7 +178,6 @@ func main() {
 	// schedules and executes them. Master-only execution and the UpdateTask
 	// switch are enforced inside the runner and each handler's Enabled().
 	controller.RegisterScheduledSystemTasks()
-	service.StartSystemTaskRunner()
 
 	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
 		common.BatchUpdateEnabled = true
@@ -178,8 +201,7 @@ func main() {
 	// Initialize HTTP server
 	server := gin.New()
 	if err := middleware.ConfigureTrustedProxies(server); err != nil {
-		common.FatalLog("failed to configure trusted proxies: " + err.Error())
-		return
+		return fmt.Errorf("failed to configure trusted proxies: %w", err)
 	}
 	server.Use(gin.CustomRecovery(func(c *gin.Context, err any) {
 		common.SysLog(fmt.Sprintf("panic detected: %v", err))
@@ -211,11 +233,22 @@ func main() {
 
 	srv := &http.Server{
 		Addr:    ":" + port,
-		Handler: server,
+		Handler: service.RestoreTrafficGuard(server),
 	}
-
+	listener, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return err
+	}
+	if trial != nil {
+		if err := trial.Commit(); err != nil {
+			_ = listener.Close()
+			return fmt.Errorf("commit SQLite restore: %w", err)
+		}
+		service.AuditCompletedRestore(trial.TaskID)
+	}
+	service.StartSystemTaskRunner()
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			common.FatalLog("failed to start HTTP server: " + err.Error())
 		}
 	}()
@@ -226,15 +259,25 @@ func main() {
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	sig := <-quit
-	common.SysLog(fmt.Sprintf("received signal: %v, shutting down...", sig))
+	var swap *backup.SQLiteRestore
+	select {
+	case sig := <-quit:
+		common.SysLog(fmt.Sprintf("received signal: %v, shutting down...", sig))
+	case ready := <-service.SQLiteRestoreReady():
+		swap = &ready
+		common.SysLog("shutting down for SQLite restore: " + ready.TaskID)
+	}
 
 	// SSE streams may run for minutes; give them time to finish before forced exit
 	shutdownTimeout := time.Duration(common.GetEnvOrDefault("SHUTDOWN_TIMEOUT_SECONDS", 120)) * time.Second
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
-		common.SysError(fmt.Sprintf("server forced to shutdown: %v", err))
+	shutdownErr := srv.Shutdown(ctx)
+	if shutdownErr != nil {
+		common.SysError(fmt.Sprintf("server forced to shutdown: %v", shutdownErr))
+	}
+	if swap != nil && common.BatchUpdateEnabled {
+		model.FlushBatchUpdates()
 	}
 	// 等待异步日志批次落库，避免退出丢失最后一批消费日志
 	model.FlushPendingLogs()
@@ -242,7 +285,13 @@ func main() {
 	if common.DataExportEnabled {
 		model.SaveQuotaDataCache()
 	}
+	if swap != nil {
+		closed = true
+		err = errors.Join(shutdownErr, model.CloseForSQLiteRestore())
+		return restartWithRestore(*swap, err)
+	}
 	common.SysLog("server exited")
+	return nil
 }
 
 func InjectUmamiAnalytics() {
@@ -288,9 +337,7 @@ func InjectGoogleAnalytics() {
 	indexPage = bytes.ReplaceAll(indexPage, placeholder, analyticsInject)
 }
 
-func InitResources() error {
-	// Initialize resources here if needed
-	// This is a placeholder function for future resource initialization
+func initEnvironment() {
 	err := godotenv.Load(".env")
 	if err != nil {
 		if common.DebugEnabled {
@@ -302,7 +349,9 @@ func InitResources() error {
 	common.InitEnv()
 
 	logger.SetupLogger()
+}
 
+func InitResources() error {
 	// Initialize model settings
 	ratio_setting.InitRatioSettings()
 
@@ -311,14 +360,12 @@ func InitResources() error {
 	service.InitTokenEncoders()
 
 	// Initialize SQL Database
-	err = model.InitDB()
+	err := model.InitDB()
 	if err != nil {
-		common.FatalLog("failed to initialize database: " + err.Error())
-		return err
+		return fmt.Errorf("failed to initialize database: %w", err)
 	}
 	if err = authz.Init(model.DB); err != nil {
-		common.FatalLog("failed to initialize authorization: " + err.Error())
-		return err
+		return fmt.Errorf("failed to initialize authorization: %w", err)
 	}
 
 	model.CheckSetup()

@@ -16,84 +16,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  SecureVerificationDialog,
-  useSecureVerification,
-} from '@/features/auth/secure-verification'
 import { formatTimestampToDate } from '@/lib/format'
 
 import { backupApi, backupKeys, type BackupFile } from './api'
+import { BackupActionDialog, type BackupAction } from './backup-action-dialog'
 
-function BackupDeletion(props: { file: BackupFile; close: () => void }) {
+export function BackupFiles(props: {
+  lastSuccess: number
+  busy: boolean
+  restoreUnavailable: string
+}) {
   const { t } = useTranslation()
-  const client = useQueryClient()
-  const [confirm, setConfirm] = useState(true)
-  const verification = useSecureVerification({
-    onSuccess: () => {
-      props.close()
-      toast.success(t('Backup deleted'))
-      void client.invalidateQueries({ queryKey: backupKeys.files })
-    },
-  })
-  return (
-    <>
-      <ConfirmDialog
-        open={confirm}
-        onOpenChange={(open) => {
-          if (!open) props.close()
-        }}
-        destructive
-        title={t('Delete this backup?')}
-        confirmText={t('Delete')}
-        desc={t(
-          'The remote backup from {{date}} will be permanently deleted.',
-          { date: formatTimestampToDate(props.file.created_at) }
-        )}
-        handleConfirm={async () => {
-          const started = await verification.startVerification(
-            (proof) => backupApi.remove(props.file, proof),
-            {
-              scope: 'backup.delete',
-              title: t('Security verification'),
-              description: t('Confirm your identity to delete this backup.'),
-            }
-          )
-          if (started) setConfirm(false)
-        }}
-      />
-      <SecureVerificationDialog
-        open={verification.open}
-        onOpenChange={(open) => {
-          if (!open) props.close()
-        }}
-        methods={verification.methods}
-        state={verification.state}
-        onCodeChange={verification.setCode}
-        onMethodChange={verification.switchMethod}
-        onCancel={props.close}
-        onVerify={async (method, code) => {
-          try {
-            await verification.executeVerification(method, code)
-          } catch {
-            /* The verification hook displays the error. */
-          }
-        }}
-      />
-    </>
-  )
-}
-
-export function BackupFiles(props: { lastSuccess: number }) {
-  const { t } = useTranslation()
-  const [selected, setSelected] = useState<BackupFile | null>(null)
+  const [selected, setSelected] = useState<BackupAction | null>(null)
   const files = useQuery({
     queryKey: [...backupKeys.files, props.lastSuccess],
     queryFn: backupApi.files,
@@ -128,6 +69,17 @@ export function BackupFiles(props: { lastSuccess: number }) {
           {files.isFetching ? t('Refreshing...') : t('Refresh')}
         </Button>
       </div>
+      {props.restoreUnavailable && (
+        <p className='text-muted-foreground text-xs'>
+          {props.restoreUnavailable === 'redis'
+            ? t(
+                'Online restore is disabled while Redis is enabled. Use offline recovery with a clean cache.'
+              )
+            : t(
+                'Online restore requires a single Linux server with a writable SQLite database. Use offline recovery for other deployments.'
+              )}
+        </p>
+      )}
       {files.error && (
         <p role='alert' className='text-destructive text-sm'>
           {files.error.message}
@@ -184,10 +136,23 @@ export function BackupFiles(props: { lastSuccess: number }) {
                 {t('Download')}
               </Button>
               <Button
+                variant='outline'
+                size='sm'
+                disabled={
+                  operation.isPending ||
+                  props.busy ||
+                  props.restoreUnavailable !== '' ||
+                  file.name.endsWith('.age')
+                }
+                onClick={() => setSelected({ kind: 'restore', file })}
+              >
+                {t('Restore and overwrite')}
+              </Button>
+              <Button
                 variant='destructive'
                 size='sm'
-                disabled={operation.isPending}
-                onClick={() => setSelected(file)}
+                disabled={operation.isPending || props.busy}
+                onClick={() => setSelected({ kind: 'delete', file })}
               >
                 {t('Delete')}
               </Button>
@@ -196,7 +161,7 @@ export function BackupFiles(props: { lastSuccess: number }) {
         ))}
       </ul>
       {selected && (
-        <BackupDeletion file={selected} close={() => setSelected(null)} />
+        <BackupActionDialog action={selected} close={() => setSelected(null)} />
       )}
     </section>
   )

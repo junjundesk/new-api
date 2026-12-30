@@ -45,12 +45,13 @@ import { backupApi, backupKeys, type BackupConfig } from './api'
 export function BackupForm(props: {
   config: BackupConfig
   busy: boolean
+  restoring: boolean
   onRun: () => void
 }) {
   const { t } = useTranslation()
   const client = useQueryClient()
   const saved = props.config
-  const ready = saved.has_password && !saved.needs_resave
+  const ready = saved.has_password && !saved.needs_resave && !props.restoring
   const scheduleError = t(
     'Use 0 for daily backups or an interval of 1–168 hours.'
   )
@@ -181,9 +182,13 @@ export function BackupForm(props: {
         onReset={() => form.reset(defaults)}
         isSaving={action.isPending && action.variables === 'save'}
         isResetDisabled={!isDirty || action.isPending}
-        isSaveDisabled={(!isDirty && !saved.needs_resave) || action.isPending}
+        isSaveDisabled={
+          (!isDirty && !saved.needs_resave) ||
+          action.isPending ||
+          props.restoring
+        }
       />
-      <FieldSet disabled={action.isPending}>
+      <FieldSet disabled={action.isPending || props.restoring}>
         <FieldLegend>{t('WebDAV connection')}</FieldLegend>
         <FieldGroup className='grid gap-4 md:grid-cols-2'>
           {fields.map((field) => (
@@ -217,7 +222,7 @@ export function BackupForm(props: {
             : t('Test connection')}
         </Button>
       </FieldSet>
-      <FieldSet disabled={action.isPending}>
+      <FieldSet disabled={action.isPending || props.restoring}>
         <FieldLegend>{t('Backup policy')}</FieldLegend>
         <FieldGroup className='gap-3'>
           {switches.map((item) => (

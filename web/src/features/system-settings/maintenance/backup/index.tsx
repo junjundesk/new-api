@@ -46,7 +46,13 @@ export default function BackupSection() {
     retry: false,
     refetchInterval: (query) => {
       const current = query.state.data?.latest?.status
-      return current === 'pending' || current === 'running' ? 2000 : 30000
+      const restore = query.state.data?.restore?.status
+      return current === 'pending' ||
+        current === 'running' ||
+        restore === 'running' ||
+        restore === 'pending'
+        ? 2000
+        : 30000
     },
   })
   const run = useMutation({
@@ -79,6 +85,9 @@ export default function BackupSection() {
     )
   }
   const saved = config.data
+  const restore = status.data?.restore
+  const restoring =
+    restore?.status === 'pending' || restore?.status === 'running'
   const task = status.data?.latest
   const busy = task?.status === 'pending' || task?.status === 'running'
   return (
@@ -121,7 +130,45 @@ export default function BackupSection() {
           <span>{task.state?.progress ?? 0}%</span>
         </div>
       )}
-      {status.error && (
+      {restore && (
+        <Alert
+          variant={restore.status === 'failed' ? 'destructive' : 'default'}
+        >
+          <AlertDescription>
+            <strong>
+              {t('Database restore')} ·{' '}
+              {formatTimestampToDate(restore.updated_at)}
+            </strong>
+            {restoring && (
+              <div role='status' className='flex flex-col gap-2'>
+                <span>
+                  {t(
+                    'Checking the backup and preparing to restart. Sign in again when the service returns.'
+                  )}
+                </span>
+                <Progress
+                  aria-label={t('Restore progress')}
+                  value={restore.state?.progress ?? 0}
+                />
+              </div>
+            )}
+            {restore.status === 'failed' && (
+              <p>
+                {t('Restore failed: {{reason}}', { reason: restore.error })}
+              </p>
+            )}
+            {restore.status === 'succeeded' && restore.result && (
+              <p className='break-all'>
+                {t(
+                  'Database restored. The previous database is saved in {{folder}} beside the main database.',
+                  { folder: restore.result.safety_copy }
+                )}
+              </p>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+      {status.error && !restoring && (
         <p role='alert' className='text-destructive text-sm'>
           {status.error.message}
         </p>
@@ -161,11 +208,16 @@ export default function BackupSection() {
       <BackupForm
         config={saved}
         busy={busy || run.isPending}
+        restoring={restoring}
         onRun={() => run.mutate()}
       />
       <Separator />
       {saved.has_password && (
-        <BackupFiles lastSuccess={status.data?.last_success_at ?? 0} />
+        <BackupFiles
+          lastSuccess={status.data?.last_success_at ?? 0}
+          busy={busy || restoring || run.isPending}
+          restoreUnavailable={saved.restore_unavailable}
+        />
       )}
       <p className='text-muted-foreground text-xs'>
         {t(

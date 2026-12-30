@@ -21,6 +21,7 @@ export type VerificationMethod = '2fa' | 'passkey'
 export type SecurityProofScope =
   | 'channel.key.read'
   | 'backup.delete'
+  | 'backup.restore'
   | 'passkey.register'
   | 'passkey.delete'
 

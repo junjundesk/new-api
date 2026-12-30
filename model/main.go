@@ -210,10 +210,7 @@ func InitDB() (err error) {
 			//_, _ = sqlDB.Exec("ALTER TABLE channels MODIFY model_mapping TEXT;") // TODO: delete this line when most users have upgraded
 		}
 		common.SysLog("database migration started")
-		err = migrateDB()
-		return err
-	} else {
-		common.FatalLog(err)
+		return migrateDB()
 	}
 	return err
 }
@@ -332,10 +329,7 @@ func InitLogDB() (err error) {
 			return nil
 		}
 		common.SysLog("database migration started")
-		err = migrateLOGDB()
-		return err
-	} else {
-		common.FatalLog(err)
+		return migrateLOGDB()
 	}
 	return err
 }

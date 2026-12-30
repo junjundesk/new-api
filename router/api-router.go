@@ -47,6 +47,7 @@ func SetApiRouter(router *gin.Engine) {
 		backup.GET("/files", controller.ListBackups)
 		backup.GET("/files/:name", middleware.CriticalRateLimit(), controller.DownloadBackup)
 		backup.POST("/files/:name/verify", middleware.CriticalRateLimit(), controller.VerifyBackup)
+		backup.POST("/files/:name/restore", middleware.CriticalRateLimit(), controller.RestoreBackup)
 		backup.DELETE("/files/:name", middleware.CriticalRateLimit(), controller.DeleteBackup)
 	}
 

@@ -85,6 +85,7 @@ const PROGRESS_BAR_CLASS_NAME: Record<SystemTaskStatus, string> = {
 const TYPE_LABEL: Record<string, string> = {
   log_cleanup: 'Log cleanup',
   database_backup: 'Data backup',
+  database_restore: 'Database restore',
   channel_test: 'Batch channel test',
   model_update: 'Batch upstream model update',
   midjourney_poll: 'Drawing task polling',

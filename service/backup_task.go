@@ -38,12 +38,23 @@ func (backupTaskHandler) Enabled() bool {
 		common.SysError("backup scheduler: " + err.Error())
 		return false
 	}
-	return due
+	if !due {
+		return false
+	}
+	active, err := model.GetActiveSystemTask(model.SystemTaskTypeDatabaseRestore)
+	return err == nil && active == nil
 }
 func (backupTaskHandler) Interval() time.Duration { return 0 }
 func (backupTaskHandler) NewPayload() any         { return backupTaskPayload{} }
 
 func StartManualBackup() (*model.SystemTask, bool, error) {
+	active, err := model.GetActiveSystemTask(model.SystemTaskTypeDatabaseRestore)
+	if err != nil {
+		return nil, false, err
+	}
+	if active != nil {
+		return nil, false, errors.New("database restore in progress")
+	}
 	cfg, err := model.GetBackupConfig()
 	if err != nil {
 		return nil, false, err

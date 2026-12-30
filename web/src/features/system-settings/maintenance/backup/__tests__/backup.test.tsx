@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import i18next from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -15,14 +16,15 @@ import { SettingsPageProvider } from '@/features/system-settings/components/sett
 import { api } from '@/lib/api'
 
 import BackupSection from '..'
-import type { BackupConfig } from '../api'
+import type { BackupConfig, BackupFile } from '../api'
 
 vi.mock('@/features/system-settings/components/form-navigation-guard', () => ({
   FormNavigationGuard: () => null,
 }))
 vi.mock('@/lib/api', () => ({ api: { request: vi.fn() } }))
+const verify = vi.hoisted(() => vi.fn())
 vi.mock('@/features/auth/secure-verification', () => ({
-  useSecureVerification: () => ({ open: false, startVerification: vi.fn() }),
+  useSecureVerification: () => ({ open: false, startVerification: verify }),
   SecureVerificationDialog: () => null,
 }))
 const i18n = i18next.createInstance()
@@ -40,7 +42,19 @@ const settings = {
   notify_failure: true,
 }
 
-function renderBackup(config: Partial<BackupConfig> = {}, running = false) {
+const archive: BackupFile = {
+  name: 'newapi_site_backup.tar.gz',
+  created_at: 1790000000,
+  manual: true,
+  sha256: 'a'.repeat(64),
+  size: 53345,
+}
+
+function renderBackup(
+  config: Partial<BackupConfig> = {},
+  running = false,
+  files: BackupFile[] = []
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -53,6 +67,7 @@ function renderBackup(config: Partial<BackupConfig> = {}, running = false) {
         settings,
         has_password: true,
         needs_resave: false,
+        restore_unavailable: '',
         database: 'sqlite',
         log_database: 'sqlite',
         separate_logs: true,
@@ -67,7 +82,14 @@ function renderBackup(config: Partial<BackupConfig> = {}, running = false) {
         last_success_at: 0,
       }
     }
-    if (req.url === '/api/backup/files') data = []
+    if (req.url === '/api/backup/files') data = files
+    if (req.url?.endsWith('/restore')) {
+      data = {
+        task_id: 'restore-id',
+        status: 'pending',
+        updated_at: 1790000001,
+      }
+    }
     if (req.url === '/api/backup/run') data = { created: true }
     return {
       data: { success: true, data },
@@ -159,6 +181,68 @@ describe('WebDAV backups', () => {
     ).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled()
     expect(screen.getByText(/Save your settings once/)).toBeInTheDocument()
+  })
+  it('requires exact confirmation and a separate proof before overwriting the selected backup', async () => {
+    renderBackup({}, false, [archive])
+    verify.mockResolvedValueOnce(true)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Restore and overwrite' })
+    )
+    const dialog = await screen.findByRole('alertdialog')
+    expect(
+      within(dialog).getByText(/Later changes to balances/)
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText(/Independent logs/)).toBeInTheDocument()
+    const button = within(dialog).getByRole('button', {
+      name: 'Continue to verification',
+    })
+    expect(button).toBeDisabled()
+    const input = within(dialog).getByLabelText('Type RESTORE to confirm')
+    fireEvent.change(input, { target: { value: 'restore' } })
+    expect(button).toBeDisabled()
+    fireEvent.change(input, { target: { value: 'RESTORE' } })
+    expect(button).toBeEnabled()
+    fireEvent.click(button)
+    await waitFor(() =>
+      expect(verify).toHaveBeenCalledWith(
+        expect.any(Function),
+        expect.objectContaining({ scope: 'backup.restore' })
+      )
+    )
+    expect(api.request).not.toHaveBeenCalledWith(
+      expect.objectContaining({ method: 'POST' })
+    )
+    await verify.mock.calls[0][0]('fixture-proof')
+    expect(api.request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: '/api/backup/files/newapi_site_backup.tar.gz/restore',
+        method: 'POST',
+        data: { confirm: 'RESTORE' },
+        headers: { 'X-Security-Proof': 'fixture-proof' },
+      })
+    )
+    expect(await screen.findByText(/Checking the backup/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Back up now' })).toBeDisabled()
+  })
+  it('does not offer an online overwrite for legacy encrypted archives or Redis deployments', async () => {
+    renderBackup({ restore_unavailable: 'redis' }, false, [
+      archive,
+      { ...archive, name: 'legacy.tar.gz.age' },
+    ])
+    const buttons = await screen.findAllByRole('button', {
+      name: 'Restore and overwrite',
+    })
+    expect(buttons).toHaveLength(2)
+    for (const button of buttons) expect(button).toBeDisabled()
+    expect(screen.getByText(/Redis is enabled/)).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Download' })[0]).toBeEnabled()
+  })
+  it('leaves encrypted archives available for download but not for overwrite on SQLite', async () => {
+    renderBackup({}, false, [{ ...archive, name: 'legacy.tar.gz.age' }])
+    expect(
+      await screen.findByRole('button', { name: 'Restore and overwrite' })
+    ).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled()
   })
   it('prevents duplicate runs and shows progress when a task is running', async () => {
     renderBackup({}, true)

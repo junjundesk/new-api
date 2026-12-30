@@ -34,6 +34,7 @@ var auditContentTemplates = map[string]string{
 	"assistant.key_clear":   "Cleared the AI assistant API key",
 	"backup.configure":      "Updated WebDAV backup settings",
 	"backup.start":          "Requested a database backup",
+	"backup.restore":        "Requested SQLite database restore from ${name} (task ${task_id})",
 	"backup.download":       "Downloaded database backup ${name}",
 	"backup.delete":         "Deleted database backup ${name}",
 

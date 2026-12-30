@@ -9,6 +9,10 @@ docs
 .gocache
 .webdav-credentials
 **/.webdav-credentials
+**/.new-api-restore-*
+**/*.restore-pending
+**/*.before-restore-systask_*
+**/*.restore-failed-systask_*
 /web/node_modules
 /web/dist
 !THIRD-PARTY-LICENSES.md

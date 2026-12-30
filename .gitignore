@@ -12,6 +12,10 @@ web/dist
 web/node_modules
 .env
 .webdav-credentials
+.new-api-restore-*/
+*.restore-pending/
+*.before-restore-systask_*/
+*.restore-failed-systask_*/
 one-api
 new-api
 /__debug_bin*

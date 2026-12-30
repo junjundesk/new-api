@@ -134,6 +134,12 @@ func (s Source) archiveSnapshot(ctx context.Context, dir, name string, archive *
 // Verify database checksums and the entire gzip stream before reporting
 // success. The archive controls neither output paths nor permissions.
 func Extract(src io.Reader, dir string) (*Manifest, error) {
+	return extract(context.Background(), src, dir, 0)
+}
+
+// Online restores must bound expanded data as well as the download. The
+// offline tool is not limited by the space on the running server.
+func extract(ctx context.Context, src io.Reader, dir string, maxBytes int64) (*Manifest, error) {
 	compressed, err := gzip.NewReader(src)
 	if err != nil {
 		return nil, err
@@ -148,7 +154,13 @@ func Extract(src io.Reader, dir string) (*Manifest, error) {
 			_ = os.RemoveAll(dir)
 		}
 	}()
-	archive := tar.NewReader(compressed)
+	var stream io.Reader = contextReader{ctx, compressed}
+	var limit *io.LimitedReader
+	if maxBytes > 0 {
+		limit = &io.LimitedReader{R: stream, N: maxBytes + 1}
+		stream = limit
+	}
+	archive := tar.NewReader(stream)
 	var files []DatabaseFile
 	var manifest Manifest
 	for {
@@ -181,8 +193,11 @@ func Extract(src io.Reader, dir string) (*Manifest, error) {
 			if _, err := archive.Next(); err != io.EOF {
 				return nil, errors.New("invalid end of backup archive")
 			}
-			if n, err := io.Copy(io.Discard, compressed); err != nil || n != 0 {
+			if n, err := io.Copy(io.Discard, stream); err != nil || n != 0 {
 				return nil, errors.New("trailing data or corrupt backup stream")
+			}
+			if limit != nil && limit.N == 0 {
+				return nil, errors.New("expanded backup exceeds the restore limit")
 			}
 			if err := os.WriteFile(filepath.Join(dir, "manifest.json"), data, 0600); err != nil {
 				return nil, err
@@ -198,6 +213,9 @@ func Extract(src io.Reader, dir string) (*Manifest, error) {
 		}
 		if len(files) >= 2 || file.Name == "" {
 			return nil, errors.New("unexpected database entry")
+		}
+		if maxBytes > 0 && file.Size > maxBytes {
+			return nil, errors.New("insufficient space for expanded backup")
 		}
 		f, err := os.OpenFile(filepath.Join(dir, file.Name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if err != nil {

@@ -21,6 +21,7 @@ const (
 	BatchUpdateTypeCount // if you add a new type, you need to add a new map and a new lock
 )
 
+var batchFlushMu sync.Mutex
 var batchUpdateStores []map[int]int
 var batchUpdateLocks []sync.Mutex
 
@@ -35,7 +36,7 @@ func InitBatchUpdater() {
 	gopool.Go(func() {
 		for {
 			time.Sleep(time.Duration(common.BatchUpdateInterval) * time.Second)
-			batchUpdate()
+			FlushBatchUpdates()
 		}
 	})
 }
@@ -48,6 +49,13 @@ func addNewRecord(type_ int, id int, value int) {
 	} else {
 		batchUpdateStores[type_][id] += value
 	}
+}
+
+// FlushBatchUpdates waits for any in-flight batch before draining remaining writes.
+func FlushBatchUpdates() {
+	batchFlushMu.Lock()
+	defer batchFlushMu.Unlock()
+	batchUpdate()
 }
 
 func batchUpdate() {
