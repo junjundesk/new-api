@@ -39,6 +39,77 @@ func testDAV(t *testing.T, handler http.Handler, folder, site string) *WebDAV {
 	return client
 }
 
+func TestDAVTestCreatesMissingFoldersUnderExistingMount(t *testing.T) {
+	ctx := t.Context()
+	fs := webdav.NewMemFS()
+	require.NoError(t, fs.Mkdir(ctx, "/网盘", 0700))
+	handler := &webdav.Handler{Prefix: "/dav", FileSystem: fs, LockSystem: webdav.NewMemLS()}
+	d := testDAV(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A virtual mount is readable, but trying to create it is a conflict.
+		if r.Method == "MKCOL" && strings.TrimSuffix(r.URL.Path, "/") == "/dav/网盘" {
+			t.Errorf("attempted to recreate an existing mount")
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}), "/网盘/站点 数据/自动备份/", testSite)
+	require.NoError(t, d.Test(ctx))
+	info, err := fs.Stat(ctx, "/网盘/站点 数据/自动备份")
+	require.NoError(t, err)
+	assert.True(t, info.IsDir())
+	require.NoError(t, d.Test(ctx))
+}
+
+func TestDAVCreateHandlesConflictWhenAnotherClientCreatedDirectory(t *testing.T) {
+	ctx := t.Context()
+	fs := webdav.NewMemFS()
+	handler := &webdav.Handler{Prefix: "/dav", FileSystem: fs, LockSystem: webdav.NewMemLS()}
+	d := testDAV(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "MKCOL" {
+			if err := fs.Mkdir(ctx, "/backup", 0700); err != nil {
+				t.Error(err)
+			}
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}), "backup", testSite)
+	require.NoError(t, d.Test(ctx))
+}
+
+func TestDAVDirectoryConflictsAreNotSilentlyAccepted(t *testing.T) {
+	for _, status := range []int{http.StatusMethodNotAllowed, http.StatusConflict, http.StatusForbidden} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			d := testDAV(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasPrefix(r.URL.Path, "/dav/missing") {
+					t.Errorf("unexpected request outside remote directory: %s", r.URL.Path)
+				}
+				if r.Method == "MKCOL" {
+					w.WriteHeader(status)
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			}), "missing", testSite)
+			err := d.EnsureDirectory(t.Context())
+			require.ErrorContains(t, err, fmt.Sprintf("MKCOL: HTTP %d", status))
+			assert.NotContains(t, err.Error(), "test-password")
+		})
+	}
+}
+
+func TestDAVRejectsFileInsteadOfCollection(t *testing.T) {
+	ctx := t.Context()
+	fs := webdav.NewMemFS()
+	f, err := fs.OpenFile(ctx, "/backup", os.O_WRONLY|os.O_CREATE, 0600)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	d := testDAV(t, &webdav.Handler{Prefix: "/dav", FileSystem: fs, LockSystem: webdav.NewMemLS()}, "backup", testSite)
+	require.ErrorContains(t, d.EnsureDirectory(ctx), "not a directory")
+	info, err := fs.Stat(ctx, "/backup")
+	require.NoError(t, err)
+	assert.False(t, info.IsDir())
+}
+
 func TestDAVPublishVerifyAndScopedRetention(t *testing.T) {
 	ctx := t.Context()
 	fs := webdav.NewMemFS()

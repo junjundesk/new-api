@@ -199,9 +199,24 @@ func TestWebDAVBackupRestoresBusinessDataOffline(t *testing.T) {
 	seedChannel(t, 109)
 	order := model.TopUp{UserId: 107, Amount: 45, TradeNo: "fixture-order", Status: "success"}
 	require.NoError(t, model.DB.Create(&order).Error)
-	srv := httptest.NewTLSServer(&webdav.Handler{Prefix: "/dav", FileSystem: webdav.NewMemFS(), LockSystem: webdav.NewMemLS()})
+	handler := &webdav.Handler{Prefix: "/dav", FileSystem: webdav.NewMemFS(), LockSystem: webdav.NewMemLS()}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Some gateways reject MKCOL with a trailing slash, or report 409
+		// rather than 404 when a parent collection is missing.
+		if r.Method == "MKCOL" && strings.HasSuffix(r.URL.Path, "/") {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		if r.Method == "PROPFIND" && r.URL.Path == "/dav/backups/daily/" {
+			if _, err := handler.FileSystem.Stat(r.Context(), "/backups"); os.IsNotExist(err) {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	defer srv.Close()
-	cfg, err := PrepareBackupConfig(model.BackupSettings{Endpoint: srv.URL + "/dav", Directory: "/backups/", Username: "alice", Keep: 7, DailyTime: "03:00"}, "password")
+	cfg, err := PrepareBackupConfig(model.BackupSettings{Endpoint: srv.URL + "/dav", Directory: "/backups/daily/", Username: "alice", Keep: 7, DailyTime: "03:00"}, "password")
 	require.NoError(t, err)
 	require.NoError(t, cfg.Save())
 	remote, err := backup.NewWebDAV(cfg.Endpoint, cfg.Directory, cfg.Username, "password", cfg.SiteID, srv.Client().Transport.(*http.Transport))
