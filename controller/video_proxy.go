@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
@@ -107,7 +108,7 @@ func VideoProxy(c *gin.Context) {
 			return
 		}
 	case constant.ChannelTypeOpenAI, constant.ChannelTypeSora:
-		videoURL = fmt.Sprintf("%s/v1/videos/%s/content", endpoint.BaseURL, url.PathEscape(task.GetUpstreamTaskID()))
+		videoURL = relaycommon.BuildChatCompletionsURL(endpoint.BaseURL, fmt.Sprintf("/v1/videos/%s/content", url.PathEscape(task.GetUpstreamTaskID())))
 		req.Header.Set("Authorization", "Bearer "+endpoint.Key)
 	default:
 		// Video URL is stored in PrivateData.ResultURL (fallback to FailReason for old data)

@@ -132,9 +132,9 @@ func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInf
 
 func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, error) {
 	if info.Action == constant.TaskActionRemix {
-		return fmt.Sprintf("%s/v1/videos/%s/remix", a.baseURL, url.PathEscape(info.OriginTaskID)), nil
+		return relaycommon.BuildChatCompletionsURL(a.baseURL, fmt.Sprintf("/v1/videos/%s/remix", url.PathEscape(info.OriginTaskID))), nil
 	}
-	return fmt.Sprintf("%s/v1/videos", a.baseURL), nil
+	return relaycommon.BuildChatCompletionsURL(a.baseURL, "/v1/videos"), nil
 }
 
 // BuildRequestHeader sets required headers.
@@ -264,7 +264,7 @@ func (a *TaskAdaptor) FetchTask(endpoint model.TaskEndpoint, body map[string]any
 		return nil, fmt.Errorf("invalid task_id")
 	}
 
-	uri := fmt.Sprintf("%s/v1/videos/%s", endpoint.BaseURL, url.PathEscape(taskID))
+	uri := relaycommon.BuildChatCompletionsURL(endpoint.BaseURL, fmt.Sprintf("/v1/videos/%s", url.PathEscape(taskID)))
 
 	req, err := http.NewRequest(http.MethodGet, uri, nil)
 	if err != nil {

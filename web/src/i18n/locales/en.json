@@ -278,6 +278,7 @@
     "Confirm your identity to delete this backup.": "Confirm your identity to delete this backup.",
     "Confirm your identity to restore the backup from {{date}}.": "Confirm your identity to restore the backup from {{date}}.",
     "Continue to verification": "Continue to verification",
+    "Custom API base URL. For official channels, New API has built-in addresses. Only fill this for third-party proxy sites or special endpoints. You can include /v1 or a trailing slash; New API handles it automatically.": "Custom API base URL. For official channels, New API has built-in addresses. Only fill this for third-party proxy sites or special endpoints. You can include /v1 or a trailing slash; New API handles it automatically.",
     "Daily time ({{zone}})": "Daily time ({{zone}})",
     "Data backup": "Data backup",
     "Database restore": "Database restore",

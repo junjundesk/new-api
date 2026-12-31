@@ -369,27 +369,27 @@ func fetchChannelUpstreamModelIDs(channel *model.Channel) ([]string, error) {
 	var url string
 	switch channel.Type {
 	case constant.ChannelTypeAli:
-		url = fmt.Sprintf("%s/compatible-mode/v1/models", baseURL)
+		url = relaycommon.BuildChatCompletionsURL(baseURL, "/compatible-mode/v1/models")
 	case constant.ChannelTypeZhipu_v4:
 		if plan, ok := constant.ChannelSpecialBases[baseURL]; ok && plan.OpenAIBaseURL != "" {
 			url = fmt.Sprintf("%s/models", plan.OpenAIBaseURL)
 		} else {
-			url = fmt.Sprintf("%s/api/paas/v4/models", baseURL)
+			url = relaycommon.BuildChatCompletionsURL(baseURL, "/api/paas/v4/models")
 		}
 	case constant.ChannelTypeVolcEngine:
 		if plan, ok := constant.ChannelSpecialBases[baseURL]; ok && plan.OpenAIBaseURL != "" {
-			url = fmt.Sprintf("%s/v1/models", plan.OpenAIBaseURL)
+			url = relaycommon.BuildChatCompletionsURL(plan.OpenAIBaseURL, "/v1/models")
 		} else {
-			url = fmt.Sprintf("%s/v1/models", baseURL)
+			url = relaycommon.BuildChatCompletionsURL(baseURL, "/v1/models")
 		}
 	case constant.ChannelTypeMoonshot:
 		if plan, ok := constant.ChannelSpecialBases[baseURL]; ok && plan.OpenAIBaseURL != "" {
 			url = fmt.Sprintf("%s/models", plan.OpenAIBaseURL)
 		} else {
-			url = fmt.Sprintf("%s/v1/models", baseURL)
+			url = relaycommon.BuildChatCompletionsURL(baseURL, "/v1/models")
 		}
 	default:
-		url = fmt.Sprintf("%s/v1/models", baseURL)
+		url = relaycommon.BuildChatCompletionsURL(baseURL, "/v1/models")
 	}
 
 	key, _, apiErr := channel.GetNextEnabledKey()

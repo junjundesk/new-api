@@ -429,6 +429,7 @@ func TestImplicitModelListUsesChannelBaseAndNotInferenceRouteCredentials(t *test
 		{"https://models.example", "https://models.example/v1/models"},
 		{"https://models.example/gateway/", "https://models.example/gateway/v1/models"},
 		{"https://models.example/gateway/v1/", "https://models.example/gateway/v1/models"},
+		{"https://maas-api.antdigital.com/v1", "https://maas-api.antdigital.com/v1/models"},
 	} {
 		info := advancedCustomRelayInfo(config)
 		info.ChannelBaseUrl = tc.base

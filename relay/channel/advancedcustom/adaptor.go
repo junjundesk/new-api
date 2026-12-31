@@ -485,7 +485,12 @@ func joinBaseURLAndUpstreamPath(baseURL string, upstreamPath string) (*url.URL, 
 	if err != nil {
 		return nil, err
 	}
-	parsedBaseURL.Path = strings.TrimRight(parsedBaseURL.Path, "/") + "/" + strings.TrimLeft(parsedPath.Path, "/")
+	basePath := strings.TrimRight(parsedBaseURL.Path, "/")
+	relPath := "/" + strings.TrimLeft(parsedPath.Path, "/")
+	if strings.HasSuffix(basePath, "/v1") && (relPath == "/v1" || strings.HasPrefix(relPath, "/v1/")) {
+		relPath = strings.TrimPrefix(relPath, "/v1")
+	}
+	parsedBaseURL.Path = basePath + relPath
 	parsedBaseURL.RawPath = ""
 	parsedBaseURL.RawQuery = parsedPath.RawQuery
 	parsedBaseURL.Fragment = parsedPath.Fragment

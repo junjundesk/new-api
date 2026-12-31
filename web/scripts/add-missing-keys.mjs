@@ -27,6 +27,11 @@ const LOCALES_DIR = path.resolve('src/i18n/locales')
 const LOCALES = ['en', 'zh']
 
 const NEW_KEYS = {
+  'Custom API base URL. For official channels, New API has built-in addresses. Only fill this for third-party proxy sites or special endpoints. You can include /v1 or a trailing slash; New API handles it automatically.':
+    {
+      en: 'Custom API base URL. For official channels, New API has built-in addresses. Only fill this for third-party proxy sites or special endpoints. You can include /v1 or a trailing slash; New API handles it automatically.',
+      zh: '自定义 API 基础 URL。官方渠道使用内置地址，仅在第三方代理站点或特殊端点时需要填写。支持以 /v1 结尾或带尾部斜杠，New API 会自动处理。',
+    },
   // Invite rewards page, invite management page and the single-user bind entry
   'Invite Rewards': {
     en: 'Invite Rewards',

@@ -54,14 +54,21 @@ func collapseDuplicateV1Path(path string) string {
 // BuildChatCompletionsURL 拼接 OpenAI 兼容上游的请求地址。
 // 会去掉首尾空白与 base 尾部斜杠、折叠重复的 /v1 段；若 base 已以 /v1 结尾
 // 且 endpoint 以 /v1 开头，则两者之间只保留一个 /v1。endpoint 为空时返回规范化后的 base。
+// base 含查询参数时查询参数会保留在最终 URL 末尾。
 func BuildChatCompletionsURL(base, endpoint string) string {
-	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	base = strings.TrimSpace(base)
 	endpoint = strings.TrimSpace(endpoint)
+
+	baseSuffix := ""
+	if idx := strings.IndexAny(base, "?#"); idx >= 0 {
+		baseSuffix = base[idx:]
+		base = base[:idx]
+	}
+	base = collapseDuplicateV1Path(strings.TrimRight(base, "/"))
 	if endpoint == "" {
-		return collapseDuplicateV1Path(base)
+		return base + baseSuffix
 	}
 
-	base = collapseDuplicateV1Path(base)
 	endpoint = collapseDuplicateV1Path(endpoint)
 	if !strings.HasPrefix(endpoint, "/") {
 		endpoint = "/" + endpoint
@@ -70,7 +77,7 @@ func BuildChatCompletionsURL(base, endpoint string) string {
 	if strings.HasSuffix(base, "/v1") && (endpoint == "/v1" || strings.HasPrefix(endpoint, "/v1/")) {
 		endpoint = strings.TrimPrefix(endpoint, "/v1")
 	}
-	return collapseDuplicateV1Path(base + endpoint)
+	return collapseDuplicateV1Path(base+endpoint) + baseSuffix
 }
 
 func SanitizeURLForLog(rawURL string) string {

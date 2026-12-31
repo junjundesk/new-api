@@ -166,6 +166,35 @@ describe('base url list field', () => {
     )
   })
 
+  it('accepts base URLs ending with /v1 or /v1/', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    render(
+      <FormFixture
+        initial={[
+          'https://maas-api.antdigital.com/v1',
+          'https://b.example/v1/',
+        ]}
+        onSubmit={onSubmit}
+      />
+    )
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channel: expect.objectContaining({
+            base_url: 'https://maas-api.antdigital.com/v1',
+            base_urls: [
+              'https://maas-api.antdigital.com/v1',
+              'https://b.example/v1',
+            ],
+          }),
+        })
+      )
+    )
+  })
+
   it('blocks submission when an address is invalid', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()

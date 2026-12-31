@@ -13,6 +13,93 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestBuildChatCompletionsURL(t *testing.T) {
+	tests := []struct {
+		name     string
+		base     string
+		endpoint string
+		want     string
+	}{
+		{
+			name:     "base with /v1 and endpoint with /v1",
+			base:     "https://maas-api.antdigital.com/v1",
+			endpoint: "/v1/chat/completions",
+			want:     "https://maas-api.antdigital.com/v1/chat/completions",
+		},
+		{
+			name:     "base with trailing /v1/ slash",
+			base:     "https://maas-api.antdigital.com/v1/",
+			endpoint: "/v1/chat/completions",
+			want:     "https://maas-api.antdigital.com/v1/chat/completions",
+		},
+		{
+			name:     "base with /v1 and endpoint without /v1",
+			base:     "https://maas-api.antdigital.com/v1",
+			endpoint: "/chat/completions",
+			want:     "https://maas-api.antdigital.com/v1/chat/completions",
+		},
+		{
+			name:     "base without /v1 and endpoint with /v1",
+			base:     "https://api.openai.com",
+			endpoint: "/v1/chat/completions",
+			want:     "https://api.openai.com/v1/chat/completions",
+		},
+		{
+			name:     "base with prefix and /v1",
+			base:     "https://gateway.example.com/openai/v1",
+			endpoint: "/v1/embeddings",
+			want:     "https://gateway.example.com/openai/v1/embeddings",
+		},
+		{
+			name:     "nested non-openai version segment is not collapsed",
+			base:     "https://dashscope.aliyuncs.com/compatible-mode/v1",
+			endpoint: "/v1/chat/completions",
+			want:     "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+		},
+		{
+			name:     "endpoint with query string",
+			base:     "https://example.com/v1",
+			endpoint: "/v1/responses?api-version=2025-04-01-preview",
+			want:     "https://example.com/v1/responses?api-version=2025-04-01-preview",
+		},
+		{
+			name:     "base with query string",
+			base:     "https://example.com/v1?foo=bar",
+			endpoint: "/v1/models",
+			want:     "https://example.com/v1/models?foo=bar",
+		},
+		{
+			name:     "empty endpoint",
+			base:     "https://example.com/v1/",
+			endpoint: "",
+			want:     "https://example.com/v1",
+		},
+		{
+			name:     "endpoint equal to /v1",
+			base:     "https://example.com/v1",
+			endpoint: "/v1",
+			want:     "https://example.com/v1",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, BuildChatCompletionsURL(tt.base, tt.endpoint))
+		})
+	}
+}
+
+func TestGetFullRequestURLWithV1BaseURL(t *testing.T) {
+	assert.Equal(t,
+		"https://maas-api.antdigital.com/v1/chat/completions",
+		GetFullRequestURL("https://maas-api.antdigital.com/v1", "/v1/chat/completions", constant.ChannelTypeOpenAI),
+	)
+	assert.Equal(t,
+		"https://maas-api.antdigital.com/v1/responses",
+		GetFullRequestURL("https://maas-api.antdigital.com/v1/", "/v1/responses", constant.ChannelTypeOpenAI),
+	)
+}
+
 func TestSanitizeURLForLogMasksSensitiveQueryValues(t *testing.T) {
 	rawURL := "https://example.test/v1beta/models/gemini:streamGenerateContent?alt=sse&key=sk-secret&access_token=ya29-secret&api-version=2024-02-01"
 
