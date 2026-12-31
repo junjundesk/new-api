@@ -49,9 +49,7 @@ export const STATIC_I18N_KEYS = [
   'System Administration',
   'General',
   'Authentication',
-  'Request Limits',
   'Content',
-  'Integrations',
   'Models',
   'Routing Reliability',
   'Error Response Mapping',
@@ -86,7 +84,6 @@ export const STATIC_I18N_KEYS = [
   'All Groups',
   'All Tags',
   'More...',
-  'Less',
 
   // Roles
   'Super Admin',
@@ -151,24 +148,11 @@ export const STATIC_I18N_KEYS = [
   'Name must be between {{min}} and {{max}} characters',
   'Count must be between {{min}} and {{max}}',
   'Expired time cannot be earlier than current time',
-  'Quota must be a positive number',
-  'Successfully created {{count}} redemption codes',
 
-  // Home page (constants-driven labels)
+  // Home page (marketing section labels)
   'Cost Tracking',
-  'Model Access',
-  'Guardrails',
-  'Observability',
-  'Budgets',
   'Load Balancing',
   'Rate Limiting',
-  'Token Mgmt',
-  'Prompt Caching',
-  'Pass-Through',
-  'requests served',
-  'AI models supported',
-  'uptime',
-  'active users',
   'Lightning Fast',
   'Optimized network architecture ensures millisecond response times',
   'Secure & Reliable',
@@ -176,15 +160,12 @@ export const STATIC_I18N_KEYS = [
   'Global Coverage',
   'Multi-region deployment for stable global access',
   'Developer Friendly',
-  'Complete API documentation with multi-language SDK support',
   'High Performance',
   'Support for high concurrency with automatic load balancing',
   'Transparent Billing',
   'Pay-as-you-go with real-time usage monitoring',
   'Team Collaboration',
   'Multi-user management with flexible permission allocation',
-  'Technical Support',
-  'Professional team providing 24/7 technical support',
 
   // User management (interpolated keys)
   'Remaining Quota ({{currency}})',
@@ -288,11 +269,9 @@ export const STATIC_I18N_KEYS = [
   'Haiku Model',
   'Sonnet Model',
   'Opus Model',
-  'Enter model name',
 
   // User binding dialog
   'Account Binding Management',
-  'Built-in',
   'Confirm Unbind',
   'Unbind',
   'Unbind failed',
@@ -321,7 +300,6 @@ export const STATIC_I18N_KEYS = [
   'No Active',
   'No Reset',
   'Remaining',
-  'Received',
   'Payment initiated',
   'Payment page opened',
 
@@ -402,7 +380,6 @@ export const STATIC_I18N_KEYS = [
   'e.g. Basic Plan',
   'Plan Subtitle',
   'e.g. Suitable for light usage',
-  'Actual Amount',
   'Plan Price',
   'Amount the user pays to purchase this plan; the actual currency depends on the payment gateway.',
   'Plan Quota',
@@ -510,13 +487,9 @@ export const STATIC_I18N_KEYS = [
   'Reset to Default',
 
   // Available models
-  'Available Models',
-  'View all currently available models',
-  'No available models',
   'models',
   'More',
   'Collapse',
-  'No models available in this category',
   'Copied: {{model}}',
 
   // Grok settings
@@ -540,7 +513,6 @@ export const STATIC_I18N_KEYS = [
   'Detection failed',
   'Detection complete: {{add}} to add, {{remove}} to remove',
   'Batch detection failed',
-  'Batch detection complete: {{channels}} channels, {{add}} to add, {{remove}} to remove, {{fails}} failed',
 
   // Advanced Custom model discovery
   'Only one OpenAI Models route is allowed',
