@@ -150,6 +150,9 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return newAPIError
 	}
+	if abortErr := helper.AbortedBeforeOutputError(c, info); abortErr != nil {
+		return abortErr
+	}
 
 	usageDto := usage.(*dto.Usage)
 

@@ -116,6 +116,9 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return newAPIError
 	}
+	if abortErr := helper.AbortedBeforeOutputError(c, info); abortErr != nil {
+		return abortErr
+	}
 
 	imageN := uint(1)
 	if request.N != nil {

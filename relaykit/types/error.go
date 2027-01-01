@@ -65,6 +65,9 @@ const (
 	ErrorCodeConvertRequestFailed  ErrorCode = "convert_request_failed"
 	ErrorCodeAccessDenied          ErrorCode = "access_denied"
 
+	// request aborted
+	ErrorCodeClientDisconnected ErrorCode = "client_disconnected"
+
 	// request error
 	ErrorCodeBadRequestBody ErrorCode = "bad_request_body"
 

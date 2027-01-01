@@ -161,6 +161,9 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		if newApiErr != nil {
 			return newApiErr
 		}
+		if abortErr := helper.AbortedBeforeOutputError(c, info); abortErr != nil {
+			return abortErr
+		}
 		service.PostTextConsumeQuota(c, info, usage, nil)
 		return nil
 	}
@@ -226,6 +229,9 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 	if openaiErr != nil {
 		service.ResetStatusCode(openaiErr, statusCodeMappingStr)
 		return openaiErr
+	}
+	if abortErr := helper.AbortedBeforeOutputError(c, info); abortErr != nil {
+		return abortErr
 	}
 
 	service.PostTextConsumeQuota(c, info, usage.(*dto.Usage), nil)

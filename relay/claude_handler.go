@@ -149,6 +149,9 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		if newApiErr != nil {
 			return newApiErr
 		}
+		if abortErr := helper.AbortedBeforeOutputError(c, info); abortErr != nil {
+			return abortErr
+		}
 
 		service.PostTextConsumeQuota(c, info, usage, nil)
 		return nil
@@ -224,6 +227,9 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return newAPIError
+	}
+	if abortErr := helper.AbortedBeforeOutputError(c, info); abortErr != nil {
+		return abortErr
 	}
 
 	service.PostTextConsumeQuota(c, info, usage.(*dto.Usage), nil)
